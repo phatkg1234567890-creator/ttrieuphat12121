@@ -2012,22 +2012,25 @@ task.spawn(function()
 	while not isDestroyed do
 		if CONFIG.AutoCollectChest then
 			local chests = getActiveChests()
-			if #chests > 0 and not chestLootDone then
+			local bossAliveNow = isBossSpawnedHere(CONFIG.BossMode)
+			if #chests > 0 and not chestLootDone and not bossAliveNow then
 				hadChestInServer = true
 				for _, chest in ipairs(chests) do
 					if not isDestroyed and CONFIG.AutoCollectChest and not chestLootDone then
 						local ok = collectSingleChest(chest)
-						if ok and not seenChests[chest] then
-							seenChests[chest] = true
-							stats.chestsCollected = stats.chestsCollected + 1
-							stats.totalChestsCollected = stats.totalChestsCollected + 1
-							saveSettings()
+						if ok then
 							if not firstChestLootedAt then
 								firstChestLootedAt = os.clock()
 								markCurrentServerLooted()
 								pushLog("Đã nhặt rương đầu tiên! Đếm ngược 15s để hop tiếp...")
-							else
-								pushLog("Đã nhặt thêm rương: " .. tostring(chest:GetAttribute("Name") or chest.Name))
+							end
+							local inCountdown15s = (bossDiedAt ~= nil) or (firstChestLootedAt ~= nil)
+							if inCountdown15s and not seenChests[chest] then
+								seenChests[chest] = true
+								stats.chestsCollected = stats.chestsCollected + 1
+								stats.totalChestsCollected = stats.totalChestsCollected + 1
+								saveSettings()
+								pushLog("Đã đếm rương (15s): " .. tostring(chest:GetAttribute("Name") or chest.Name))
 							end
 						end
 					end
