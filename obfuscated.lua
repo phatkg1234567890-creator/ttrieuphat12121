@@ -77,6 +77,7 @@ local SETTINGS_FILE = "BienThuHai_BossHop_Settings.json"
 local VISITED_JOBS_FILE = "BienThuHai_BossHop_VisitedJobs.json"
 local VISITED_JOB_TTL = 300 -- 5 phút (rương tồn tại tối đa 5p)
 local visitedJobs = {}
+local blacklistedJobs = { [game.JobId] = true }
 local settingsReady = false
 
 local function loadVisitedJobs()
@@ -128,7 +129,7 @@ local function markCurrentServerLooted()
 end
 
 local function isJobBlocked(jobId)
-	if blacklistedJobs[jobId] then
+	if blacklistedJobs and blacklistedJobs[jobId] then
 		return true
 	end
 	local exp = visitedJobs[jobId]
@@ -246,7 +247,6 @@ local GetServerListsRemote = ReplicatedStorage
 	:WaitForChild("ClientNetwork")
 	:WaitForChild("GetServerLists")
 
-local blacklistedJobs = { [game.JobId] = true }
 local isRunning = CONFIG.AutoStart
 local isTeleporting = false
 local isDestroyed = false
