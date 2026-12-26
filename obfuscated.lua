@@ -25,7 +25,7 @@ local CONFIG = {
 	PreferNewestInWindow = false,     -- Ưu tiên SV mới nhất trong mốc
 	RegionFilter = "ALL",             -- ALL, Singapore, US, Japan, Germany...
 	ScanInterval = 0.5,               -- Chu kỳ quét lại (giây, không đợi 4s)
-	BlacklistResetSec = 15,        -- Tự xóa SV blacklist (2p30 = 150s)
+	BlacklistResetSec = 15,           -- Tự xóa SV blacklist (15s)
 	WebhookEnabled = false,           -- Gửi thông báo Discord khi rơi vật phẩm
 	WebhookUrl = "",                  -- Dán link Discord Webhook vào đây hoặc trên UI
 	SkillEnabled = { Z = true, X = true, C = true, V = true, E = true },
@@ -78,8 +78,18 @@ local VISITED_JOBS_FILE = "BienThuHai_BossHop_VisitedJobs.json"
 local VISITED_JOB_TTL = 300 -- 5 phút (rương tồn tại tối đa 5p)
 local visitedJobs = {}
 local blacklistedJobs = { [game.JobId] = true }
-local savedTotalChests = 0
 local settingsReady = false
+local stats = {
+	scanned = 0,
+	matched = 0,
+	chestsCollected = 0,
+	totalChestsCollected = 0,
+	chestStatus = "Trống",
+	weaponText = "Chưa quét",
+	statusText = "Chờ bật Auto Hop...",
+	targetText = "Chưa có",
+	blacklistCountdown = CONFIG.BlacklistResetSec,
+}
 
 local function loadVisitedJobs()
 	if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then
@@ -212,7 +222,7 @@ local function loadSettings()
 			if typeof(data.ScanInterval) == "number" then CONFIG.ScanInterval = math.max(0.3, math.min(data.ScanInterval, 1)) end
 			if typeof(data.WebhookEnabled) == "boolean" then CONFIG.WebhookEnabled = data.WebhookEnabled end
 			if typeof(data.WebhookUrl) == "string" then CONFIG.WebhookUrl = data.WebhookUrl end
-			if typeof(data.TotalChestsCollected) == "number" then savedTotalChests = math.max(0, math.floor(data.TotalChestsCollected)) end
+			if typeof(data.TotalChestsCollected) == "number" then stats.totalChestsCollected = math.max(0, math.floor(data.TotalChestsCollected)) end
 			if typeof(data.SkillEnabled) == "table" then
 				for _, k in ipairs({ "Z", "X", "C", "V", "E" }) do
 					if typeof(data.SkillEnabled[k]) == "boolean" then
@@ -255,18 +265,6 @@ local isTeleporting = false
 local isDestroyed = false
 local lastJoiningJobId = nil
 local currentServerCreatedAt = nil
-
-local stats = {
-	scanned = 0,
-	matched = 0,
-	chestsCollected = 0,
-	totalChestsCollected = savedTotalChests,
-	chestStatus = "Trống",
-	weaponText = "Chưa quét",
-	statusText = "Chờ bật Auto Hop...",
-	targetText = "Chưa có",
-	blacklistCountdown = CONFIG.BlacklistResetSec,
-}
 local hadChestInServer = false
 local firstChestLootedAt = nil
 local chestLootDone = false
@@ -1051,7 +1049,7 @@ ClearBLBtn.Size = UDim2.new(0.64, -3, 1, 0)
 ClearBLBtn.Position = UDim2.new(0.36, 3, 0, 0)
 ClearBLBtn.BackgroundColor3 = Color3.fromRGB(40, 44, 56)
 ClearBLBtn.Font = Enum.Font.Gotham
-ClearBLBtn.Text = "Tự xóa SV (2p30): 02:30"
+ClearBLBtn.Text = "Tự xóa SV (15s): 00:15"
 ClearBLBtn.TextColor3 = Color3.fromRGB(210, 216, 228)
 ClearBLBtn.TextSize = 11
 ClearBLBtn.Parent = BottomRow
@@ -1354,9 +1352,15 @@ local function updateInfoBox()
 	)
 end
 
-rebuildWindowsGrid()
-syncAllControls()
-updateInfoBox()
+local initOk, initErr = pcall(function()
+	rebuildWindowsGrid()
+	syncAllControls()
+	updateInfoBox()
+end)
+if not initOk then
+	InfoLabel.Text = "Lỗi khởi tạo UI: " .. tostring(initErr)
+	warn("[BossHop] Init UI error:", initErr)
+end
 
 -- Tab clicks
 TabSKBtn.MouseButton1Click:Connect(function()
@@ -1996,7 +2000,7 @@ task.spawn(function()
 			stats.blacklistCountdown = CONFIG.BlacklistResetSec
 			pushLog("Tự động làm mới danh sách blacklist.")
 		end
-		ClearBLBtn.Text = string.format("Tự xóa SV (2p30): %s", formatMMSS(stats.blacklistCountdown))
+		ClearBLBtn.Text = string.format("Tự xóa SV (15s): %s", formatMMSS(stats.blacklistCountdown))
 		updateInfoBox()
 		task.wait(1)
 	end
