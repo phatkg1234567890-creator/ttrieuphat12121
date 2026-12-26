@@ -1655,7 +1655,7 @@ end
 
 local isScanning = false
 local scriptStartAt = os.clock()
-local POSE_INIT_WAIT_SEC = 5 -- Chờ tối đa 5s lúc mới vào SV để đọc dữ liệu Pose
+local POSE_INIT_WAIT_SEC = 5
 local cachedServers = nil
 local cachedVersion = nil
 local lastFetchClock = 0
@@ -1674,15 +1674,15 @@ end
 
 local function readServersFromBrowserUI()
 	local pg = LocalPlayer:FindFirstChild("PlayerGui")
-	local listFrame = pg
-		and pg:FindFirstChild("MainGui")
-		and pg.MainGui:FindFirstChild("StarterFrame")
-		and pg.MainGui.StarterFrame:FindFirstChild("ServerBrowserFrame")
-		and pg.MainGui.StarterFrame.ServerBrowserFrame:FindFirstChild("MainFrame")
-		and pg.MainGui.StarterFrame.ServerBrowserFrame.MainFrame:FindFirstChild("ServerFrame")
+	local mainGui = pg and pg:FindFirstChild("MainGui")
+	local starterFrame = mainGui and mainGui:FindFirstChild("StarterFrame")
+	local browserFrame = starterFrame and starterFrame:FindFirstChild("ServerBrowserFrame")
+	local mainFrame = browserFrame and browserFrame:FindFirstChild("MainFrame")
+	local listFrame = mainFrame and mainFrame:FindFirstChild("ServerFrame")
 	if not listFrame then
 		return nil
 	end
+
 	local now = os.time()
 	local res = {}
 	for _, row in ipairs(listFrame:GetChildren()) do
@@ -1691,9 +1691,9 @@ local function readServersFromBrowserUI()
 			if typeof(jobId) == "string" and jobId ~= "" then
 				local timeLbl = row:FindFirstChild("TimeLabel")
 				local playersLbl = row:FindFirstChild("PlayersLabel")
-				local ageSec = timeLbl and parseBrowserAgeSeconds(timeLbl.Text)
+				local ageSec = (timeLbl and timeLbl:IsA("TextLabel")) and parseBrowserAgeSeconds(timeLbl.Text) or nil
 				local pCur, pMax = 0, Players.MaxPlayers
-				if playersLbl then
+				if playersLbl and playersLbl:IsA("TextLabel") then
 					local c, mx = string.match(playersLbl.Text, "(%d+)%s*/%s*(%d+)")
 					if c and mx then
 						pCur = tonumber(c) or 0
@@ -1717,46 +1717,78 @@ local function readServersFromBrowserUI()
 	return (#res > 0) and res or nil
 end
 
-local function invokeServerListsWithTimeout(timeoutSec)
+local function fetchServerListClean()
+	-- 1. Nếu còn trong cooldown 3.5s và đã có cache thì dùng ngay
+	if cachedServers and #cachedServers > 0 and (os.clock() - lastFetchClock) < 3.5 then
+		return cachedServers, "cache"
+	end
+
+	-- 2. Thử đọc trực tiếp từ UI Server Browser nếu game đã tải sẵn danh sách
+	local uiServers = readServersFromBrowserUI()
+	if uiServers and #uiServers > 0 and not cachedServers then
+		cachedServers = uiServers
+		lastFetchClock = os.clock()
+		return uiServers, "ui"
+	end
+
+	-- 3. Gọi Remote GetServerLists với timeout 6s (chạy bất đồng bộ, không treo luồng)
 	local done = false
-	local okRes, serversRes, versionRes = false, nil, nil
+	local okRes, resData, resVer = false, nil, nil
 	task.spawn(function()
 		local ok, res, ver = pcall(function()
 			return GetServerListsRemote:InvokeServer(cachedVersion)
 		end)
 		okRes = ok
-		serversRes = res
-		versionRes = ver
+		resData = res
+		resVer = ver
 		done = true
 	end)
+
 	local startAt = os.clock()
-	local lastTextSec = -1
-	while not done and not isDestroyed and (os.clock() - startAt) < (timeoutSec or 25) do
+	while not done and not isDestroyed and (os.clock() - startAt) < 6 do
 		local sec = math.floor(os.clock() - startAt)
-		if sec ~= lastTextSec then
-			lastTextSec = sec
-			stats.statusText = string.format("Đang gọi GetServerLists (%ds)...", sec)
-			updateInfoBox()
+		stats.statusText = string.format("Đang lấy danh sách SV (%ds/6s)...", sec)
+		updateInfoBox()
+		task.wait(0.2)
+	end
+	lastFetchClock = os.clock()
+
+	if done and okRes then
+		if typeof(resVer) == "number" then
+			cachedVersion = resVer
 		end
-		task.wait(0.1)
+		if typeof(resData) == "table" and #resData > 0 then
+			cachedServers = resData
+			return resData, "remote"
+		end
+		if cachedServers and #cachedServers > 0 then
+			return cachedServers, "cache-unchanged"
+		end
 	end
+
+	-- 4. Fallback sang UI Server Browser hoặc cache cũ nếu Remote bị chậm/nil
+	local fallbackUI = readServersFromBrowserUI()
+	if fallbackUI and #fallbackUI > 0 then
+		cachedServers = fallbackUI
+		return fallbackUI, "ui-fallback"
+	end
+	if cachedServers and #cachedServers > 0 then
+		return cachedServers, "cache-fallback"
+	end
+
 	if not done then
-		return false, "Timeout GetServerLists (" .. tostring(timeoutSec or 25) .. "s)", nil
+		return nil, "Timeout 6s (Remote chưa phản hồi)"
 	end
-	return okRes, serversRes, versionRes
+	return nil, "Remote trả về: " .. tostring(resData)
 end
 
-function findAndHop()
-	if isTeleporting or isDestroyed or isScanning then return end
-	isScanning = true
-
+local function findAndHopInternal()
 	local mode = CONFIG.BossMode
 	local shouldHold, holdReason = checkHoldCondition(mode)
 	if shouldHold then
 		stats.statusText = holdReason
 		stats.targetText = "SV hiện tại"
 		updateInfoBox()
-		isScanning = false
 		return
 	end
 
@@ -1775,14 +1807,6 @@ function findAndHop()
 		stats.statusText = string.format("Đang quét Pose SV hiện tại (%.1fs)...", remain)
 		stats.targetText = "Đang kiểm tra"
 		updateInfoBox()
-		isScanning = false
-		return
-	end
-
-	if not workspace:GetAttribute("BrowserLoaded") then
-		stats.statusText = "Đang chờ Server Browser tải..."
-		updateInfoBox()
-		isScanning = false
 		return
 	end
 
@@ -1796,43 +1820,13 @@ function findAndHop()
 		updateInfoBox()
 	end
 
-	local servers = nil
-	-- Tôn trọng cooldown 3s của GetServerLists để tránh bị server rate-limit/treo; nếu chưa đủ 3s thì dùng cache
-	if cachedServers and (os.clock() - lastFetchClock) < 3 then
-		servers = cachedServers
-	else
-		stats.statusText = "Đang gọi GetServerLists (0s)..."
+	local servers, sourceInfo = fetchServerListClean()
+	if not servers then
+		stats.statusText = "Lỗi lấy SV: " .. tostring(sourceInfo)
+		pushLog("fetchServerListClean fail: " .. tostring(sourceInfo))
+		refreshInGameServerBrowser()
 		updateInfoBox()
-
-		local ok, res, ver = invokeServerListsWithTimeout(25)
-		lastFetchClock = os.clock()
-		if ok then
-			if typeof(ver) == "number" then
-				cachedVersion = ver
-			end
-			if typeof(res) == "table" and #res > 0 then
-				cachedServers = res
-				servers = res
-			elseif cachedServers then
-				-- Server trả về nil/trống khi version không đổi -> dùng lại cache
-				servers = cachedServers
-			end
-		end
-
-		if not servers then
-			local uiServers = readServersFromBrowserUI()
-			if uiServers then
-				cachedServers = uiServers
-				servers = uiServers
-				pushLog(string.format("Dùng danh sách từ UI Server Browser (%d SV).", #uiServers))
-			else
-				stats.statusText = "Lỗi/Timeout GetServerLists -> Thử lại..."
-				pushLog("GetServerLists error/timeout: " .. tostring(res))
-				updateInfoBox()
-				isScanning = false
-				return
-			end
-		end
+		return
 	end
 
 	local now = os.time()
@@ -1868,26 +1862,22 @@ function findAndHop()
 	stats.scanned = #servers
 	stats.matched = #candidates
 
-	-- Chỉ fallback giữ theo mốc uptime nếu Pose chưa đọc được thời gian;
-	-- nếu Pose đã có thời gian nhưng còn lâu (> LeadMinutes) hoặc sai loại boss -> KHÔNG giữ, hop tiếp!
 	if not chestLootDone and CONFIG.HoldIfBossOrSoon and poseSec == nil and currentServerCreatedAt then
 		local curUp = now - currentServerCreatedAt
 		if matchWindow(curUp) then
 			stats.statusText = string.format("Giữ SV hiện tại (trong mốc %s, chưa có Pose)", getActiveBossDisplayName())
 			stats.targetText = "SV hiện tại"
 			updateInfoBox()
-			isScanning = false
 			return
 		end
 	end
 
 	if #candidates == 0 then
-		stats.statusText = string.format("Không có SV %s khớp -> Refresh & quét lại...", getActiveBossDisplayName())
+		stats.statusText = string.format("Không có SV %s khớp [%s] -> Refresh...", getActiveBossDisplayName(), tostring(sourceInfo))
 		stats.targetText = "Chưa có"
 		refreshInGameServerBrowser()
-		pushLog(string.format("[%s] Không có SV khớp (%d SV) -> Auto Refresh Server Browser", getActiveBossDisplayName(), #servers))
+		pushLog(string.format("[%s] Không có SV khớp (%d SV từ %s) -> Refresh", getActiveBossDisplayName(), #servers, tostring(sourceInfo)))
 		updateInfoBox()
-		isScanning = false
 		return
 	end
 
@@ -1900,14 +1890,12 @@ function findAndHop()
 		return diffA < diffB
 	end)
 
-	-- Kiểm tra lại lần cuối ngay trước khi Teleport (tránh trường hợp boss vừa spawn lúc đang gọi GetServerLists)
 	local holdNow, holdReasonNow = checkHoldCondition(mode)
 	if holdNow then
 		stats.statusText = holdReasonNow
 		stats.targetText = "SV hiện tại"
 		pushLog("Hủy Teleport vì: " .. tostring(holdReasonNow))
 		updateInfoBox()
-		isScanning = false
 		return
 	end
 
@@ -1920,20 +1908,20 @@ function findAndHop()
 	pendingTargetServer = srv
 	pendingRetryAttempt = 0
 	isTeleporting = true
-	isScanning = false
 
 	stats.statusText = string.format("Đang vào %s (%s/%s)...", target.window.label, tostring(srv.PlayerCount or "?"), tostring(srv.MaxPlayers or Players.MaxPlayers))
 	stats.targetText = string.format("%s | %s (%s)", target.window.label, tostring(srv.Name or "SV"), formatMMSS(target.uptime))
 	updateInfoBox()
 
-	pushLog(string.format("[%s] Hop %s | %s | Region: %s | Players: %s/%s | Up: %ds",
+	pushLog(string.format("[%s] Hop %s | %s | Region: %s | Players: %s/%s | Up: %ds (%s)",
 		getActiveBossDisplayName(),
 		target.window.label,
 		tostring(srv.Name or srv.JobId),
 		tostring(srv.Region or "?"),
 		tostring(srv.PlayerCount or "?"),
 		tostring(srv.MaxPlayers or Players.MaxPlayers),
-		math.floor(target.uptime)
+		math.floor(target.uptime),
+		tostring(sourceInfo)
 	))
 
 	local tpOk, tpErr = pcall(function()
@@ -1944,6 +1932,20 @@ function findAndHop()
 		blacklistedJobs[srv.JobId] = true
 		stats.statusText = "Lỗi Teleport!"
 		pushLog("Teleport error: " .. tostring(tpErr))
+		updateInfoBox()
+	end
+end
+
+function findAndHop()
+	if isTeleporting or isDestroyed or isScanning then
+		return
+	end
+	isScanning = true
+	local ok, err = pcall(findAndHopInternal)
+	isScanning = false
+	if not ok then
+		stats.statusText = "Lỗi quét SV: " .. tostring(err)
+		pushLog("findAndHopInternal error: " .. tostring(err))
 		updateInfoBox()
 	end
 end
