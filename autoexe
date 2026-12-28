@@ -1,0 +1,599 @@
+-- PoseIsland API Scanner (Standalone)
+-- Chuyên dùng cho acc clone đi hop liên tục để quét PoseIsland / Boss / Rương và đẩy lên API
+-- Không ở lại đánh boss, không nhặt rương, không xin /api/assign
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TeleportService = game:GetService("TeleportService")
+local UserInputService = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+while not LocalPlayer do
+	task.wait(0.1)
+	LocalPlayer = Players.LocalPlayer
+end
+
+-- ===================== CẤU HÌNH =====================
+local CONFIG = {
+	ApiBaseUrl = "https://henderson-fonts-reward-inner.trycloudflare.com",
+	ApiKey = "",
+	ScriptUrl = "https://raw.githubusercontent.com/phatkg1234567890-creator/ttrieuphat12121/refs/heads/main/pose_api_scanner.lua", -- Link raw để tự chạy lại qua queue_on_teleport
+	AutoReExecOnHop = true,   -- Execute 1 lần tự chạy lại ở server mới (không cần autoexec)
+	AutoScan = true,          -- Tự động quét & hop ngay khi chạy script
+	AutoEnterGame = true,     -- Tự bấm Play nếu ở màn hình Loading
+	WaitPoseTimeout = 6,      -- Chờ tối đa 6s để Pose load xong rồi gửi API và hop
+	DelayBeforeHop = 0.6,     -- Nghỉ ngắn sau khi gửi API rồi hop ngay
+	VisitedTTL = 600,         -- Không quay lại server vừa quét trong 10 phút
+	ToggleKey = Enum.KeyCode.RightShift,
+}
+
+local SEAKING_NAMES = { ["SeaKing"] = true, ["Sea King"] = true }
+local HYDRA_NAMES = { ["HydraSeaKing"] = true, ["Hydra"] = true }
+
+local CURRENT_JOB_ID = tostring(game.JobId or "")
+local CURRENT_PLACE_ID = tonumber(game.PlaceId or 0) or 0
+local ACCOUNT_NAME = LocalPlayer and LocalPlayer.Name or "Scanner"
+
+local isRunning = CONFIG.AutoScan
+local isTeleporting = false
+local teleportStartedAt = 0
+local isDestroyed = false
+local apiConnected = false
+local scanCount = 0
+
+local VISITED_FILE = "PoseScanner_Visited_" .. tostring(ACCOUNT_NAME):gsub("[^%w_%-]", "_") .. ".json"
+local visitedJobs = {}
+
+local function loadVisited()
+	local now = os.time()
+	if CURRENT_JOB_ID ~= "" then
+		visitedJobs[CURRENT_JOB_ID] = now + CONFIG.VisitedTTL
+	end
+	if type(isfile) ~= "function" or type(readfile) ~= "function" then return end
+	local ok, raw = pcall(function()
+		return isfile(VISITED_FILE) and readfile(VISITED_FILE) or nil
+	end)
+	if ok and type(raw) == "string" and raw ~= "" then
+		local decOk, tbl = pcall(function() return HttpService:JSONDecode(raw) end)
+		if decOk and type(tbl) == "table" then
+			for jid, exp in pairs(tbl) do
+				if type(jid) == "string" and type(exp) == "number" and exp > now then
+					visitedJobs[jid] = exp
+				end
+			end
+		end
+	end
+end
+
+local function saveVisited()
+	if type(writefile) ~= "function" then return end
+	local now = os.time()
+	local clean = {}
+	for jid, exp in pairs(visitedJobs) do
+		if type(exp) == "number" and exp > now then
+			clean[jid] = exp
+		else
+			visitedJobs[jid] = nil
+		end
+	end
+	pcall(writefile, VISITED_FILE, HttpService:JSONEncode(clean))
+end
+
+loadVisited()
+saveVisited()
+
+-- ===================== HTTP WRAPPER =====================
+local httpRequest = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+
+local function apiPost(path, bodyTable)
+	if not httpRequest then
+		apiConnected = false
+		return nil, "No request()"
+	end
+	local baseUrl = tostring(CONFIG.ApiBaseUrl or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("/+$", "")
+	local headers = { ["Content-Type"] = "application/json" }
+	if CONFIG.ApiKey ~= "" then
+		headers["x-api-key"] = CONFIG.ApiKey
+	end
+	local ok, res = pcall(httpRequest, {
+		Url = baseUrl .. path,
+		Method = "POST",
+		Headers = headers,
+		Body = HttpService:JSONEncode(bodyTable),
+	})
+	if not ok or type(res) ~= "table" then
+		apiConnected = false
+		return nil, tostring(res)
+	end
+	local code = tonumber(res.StatusCode or res.Status or 0) or 0
+	if code < 200 or code >= 300 then
+		apiConnected = false
+		return nil, "HTTP " .. tostring(code)
+	end
+	local decOk, decoded = pcall(function() return HttpService:JSONDecode(res.Body) end)
+	if not decOk then
+		apiConnected = false
+		return nil, "JSONDecode fail"
+	end
+	apiConnected = true
+	return decoded, nil
+end
+
+-- ===================== ĐỌC POSE / BOSS / RƯƠNG =====================
+local function parsePoseSeconds(text)
+	if type(text) ~= "string" or text == "" then return nil end
+	local lower = string.lower(text)
+	if string.find(lower, "spawn", 1, true)
+		or string.find(lower, "live", 1, true)
+		or string.find(lower, "ready", 1, true)
+		or string.find(lower, "unleash", 1, true) then
+		return 0
+	end
+	local h = tonumber(string.match(lower, "(%d+)%s*h")) or 0
+	local m = tonumber(string.match(lower, "(%d+)%s*m")) or 0
+	local s = tonumber(string.match(lower, "(%d+)%s*s")) or 0
+	if h > 0 or m > 0 or s > 0 then
+		return h * 3600 + m * 60 + s
+	end
+	local a, b, c = string.match(lower, "(%d+):(%d+):(%d+)")
+	if a and b and c then
+		return tonumber(a) * 3600 + tonumber(b) * 60 + tonumber(c)
+	end
+	local m2, s2 = string.match(lower, "(%d+):(%d+)")
+	if m2 and s2 then
+		return tonumber(m2) * 60 + tonumber(s2)
+	end
+	return nil
+end
+
+local function getPoseSeaInfo()
+	local text, isHydra = nil, false
+	pcall(function()
+		text = ReplicatedStorage:GetAttribute("SeaMonsterSpawnText")
+		if not text or text == "" then
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			local lbl = pg and pg:FindFirstChild("MainGui")
+				and pg.MainGui:FindFirstChild("StarterFrame")
+				and pg.MainGui.StarterFrame:FindFirstChild("LegacyPoseFrame")
+				and pg.MainGui.StarterFrame.LegacyPoseFrame:FindFirstChild("SecondSea")
+				and pg.MainGui.StarterFrame.LegacyPoseFrame.SecondSea:FindFirstChild("SKTimeLabel")
+			if lbl and lbl:IsA("TextLabel") then
+				text = lbl.Text
+			end
+		end
+		isHydra = ReplicatedStorage:GetAttribute("Hydra") == true
+	end)
+	return tostring(text or "--:--"), parsePoseSeconds(text), isHydra
+end
+
+local function isIslandSpawned()
+	local found = false
+	pcall(function()
+		local islandFolder = workspace:FindFirstChild("Island")
+		if islandFolder then
+			if islandFolder:FindFirstChild("Legacy Island1")
+				or islandFolder:FindFirstChild("Legacy Island2")
+				or islandFolder:FindFirstChild("Legacy Island3")
+				or islandFolder:FindFirstChild("SeaKingIsland")
+				or islandFolder:FindFirstChild("HydraIsland") then
+				found = true
+			end
+		end
+		if not found then
+			for _, obj in ipairs(workspace:GetChildren()) do
+				local n = string.lower(obj.Name)
+				if string.find(n, "seakingisland", 1, true)
+					or string.find(n, "hydraisland", 1, true)
+					or string.find(n, "legacy island", 1, true) then
+					found = true
+					break
+				end
+			end
+		end
+	end)
+	return found
+end
+
+local function isBossAlive()
+	local alive = false
+	pcall(function()
+		local containers = {
+			workspace:FindFirstChild("SeaMonster"),
+			workspace:FindFirstChild("Monster"),
+			workspace,
+		}
+		for _, container in ipairs(containers) do
+			if container then
+				for _, child in ipairs(container:GetChildren()) do
+					if SEAKING_NAMES[child.Name] or HYDRA_NAMES[child.Name] then
+						local hum = child:FindFirstChildOfClass("Humanoid")
+						if hum and hum.Health > 0 then
+							alive = true
+							return
+						end
+					end
+				end
+			end
+		end
+	end)
+	return alive
+end
+
+local function getChestCount()
+	local count = 0
+	pcall(function()
+		for _, chest in ipairs(CollectionService:GetTagged("ChestReward")) do
+			if chest and chest.Parent and chest:IsDescendantOf(workspace) then
+				count = count + 1
+			end
+		end
+	end)
+	return count
+end
+
+-- ===================== UI MINI SCANNER =====================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "PixelHubApiScannerUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local parented = false
+if type(gethui) == "function" then
+	parented = pcall(function()
+		local hui = gethui()
+		if hui then
+			local old = hui:FindFirstChild("PixelHubApiScannerUI")
+			if old then old:Destroy() end
+			ScreenGui.Parent = hui
+		end
+	end) and ScreenGui.Parent ~= nil
+end
+if not parented then
+	parented = pcall(function()
+		local old = CoreGui:FindFirstChild("PixelHubApiScannerUI")
+		if old then old:Destroy() end
+		ScreenGui.Parent = CoreGui
+	end) and ScreenGui.Parent ~= nil
+end
+if not parented then
+	ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.fromOffset(340, 145)
+Frame.Position = UDim2.new(0.5, -170, 0.12, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(13, 15, 20)
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Draggable = true
+Frame.Parent = ScreenGui
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 6)
+local stroke = Instance.new("UIStroke", Frame)
+stroke.Color = Color3.fromRGB(56, 189, 248)
+stroke.Thickness = 1.5
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 28)
+Title.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+Title.BorderSizePixel = 0
+Title.Font = Enum.Font.Code
+Title.Text = "📡 API SCANNER ONLY • " .. ACCOUNT_NAME
+Title.TextColor3 = Color3.fromRGB(56, 189, 248)
+Title.TextSize = 13
+Title.Parent = Frame
+
+local InfoLabel = Instance.new("TextLabel")
+InfoLabel.Size = UDim2.new(1, -20, 0, 24)
+InfoLabel.Position = UDim2.fromOffset(10, 34)
+InfoLabel.BackgroundTransparency = 1
+InfoLabel.Font = Enum.Font.GothamBold
+InfoLabel.TextXAlignment = Enum.TextXAlignment.Left
+InfoLabel.Text = "[SK] --:-- | #------ | 0/12 | API✗"
+InfoLabel.TextColor3 = Color3.fromRGB(246, 196, 69)
+InfoLabel.TextSize = 12
+InfoLabel.Parent = Frame
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, -20, 0, 34)
+StatusLabel.Position = UDim2.fromOffset(10, 60)
+StatusLabel.BackgroundColor3 = Color3.fromRGB(22, 25, 33)
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextWrapped = true
+StatusLabel.Text = "Đang khởi động scanner..."
+StatusLabel.TextColor3 = Color3.fromRGB(215, 222, 235)
+StatusLabel.TextSize = 12
+StatusLabel.Parent = Frame
+Instance.new("UICorner", StatusLabel).CornerRadius = UDim.new(0, 4)
+
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(1, -20, 0, 30)
+ToggleBtn.Position = UDim2.fromOffset(10, 104)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(22, 130, 88)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.Text = "● ĐANG QUÉT & HOP"
+ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleBtn.TextSize = 12
+ToggleBtn.Parent = Frame
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 4)
+
+local statusText = "Đang chờ đọc Pose..."
+local poseTextCache = "--:--"
+local bossTagCache = "[SK]"
+
+local function refreshUI()
+	local shortJob = CURRENT_JOB_ID ~= "" and string.sub(CURRENT_JOB_ID, 1, 6) or "------"
+	local pCount = #Players:GetPlayers()
+	local pMax = Players.MaxPlayers or 12
+	local apiMark = apiConnected and "API✓" or "API✗"
+	InfoLabel.Text = string.format("%s %s | #%s · %d/%d · %s", bossTagCache, poseTextCache, shortJob, pCount, pMax, apiMark)
+	StatusLabel.Text = statusText
+	if isRunning then
+		ToggleBtn.Text = string.format("● ĐANG QUÉT & HOP (Đã quét: %d)", scanCount)
+		ToggleBtn.BackgroundColor3 = Color3.fromRGB(22, 130, 88)
+	else
+		ToggleBtn.Text = "● ĐANG TẠM DỪNG (Bấm để chạy)"
+		ToggleBtn.BackgroundColor3 = Color3.fromRGB(70, 75, 90)
+	end
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+	isRunning = not isRunning
+	refreshUI()
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+	if not gp and input.KeyCode == CONFIG.ToggleKey then
+		ScreenGui.Enabled = not ScreenGui.Enabled
+	end
+end)
+
+-- ===================== HOP SERVER =====================
+local function fetchRandomServers()
+	local list = {}
+	local ok, remote = pcall(function()
+		return ReplicatedStorage:WaitForChild("Chest")
+			:WaitForChild("Assets")
+			:WaitForChild("Modules")
+			:WaitForChild("Network")
+			:WaitForChild("ClientNetwork")
+			:WaitForChild("GetServerLists")
+	end)
+	if ok and remote then
+		local fetchOk, servers = pcall(function()
+			return remote:InvokeServer(nil)
+		end)
+		if fetchOk and type(servers) == "table" then
+			for _, srv in ipairs(servers) do
+				table.insert(list, {
+					jobId = srv.JobId,
+					placeId = tonumber(srv.PlaceId or CURRENT_PLACE_ID) or CURRENT_PLACE_ID,
+					players = tonumber(srv.Players or srv.Playing or 0) or 0,
+					maxPlayers = tonumber(srv.MaxPlayers or 12) or 12,
+				})
+			end
+		end
+	end
+
+	if #list == 0 and httpRequest and CURRENT_PLACE_ID > 0 then
+		local apiUrl = string.format(
+			"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100",
+			CURRENT_PLACE_ID
+		)
+		local reqOk, res = pcall(httpRequest, { Url = apiUrl, Method = "GET" })
+		if reqOk and type(res) == "table" and tonumber(res.StatusCode or res.Status or 0) == 200 then
+			local decOk, decoded = pcall(function() return HttpService:JSONDecode(res.Body) end)
+			if decOk and type(decoded) == "table" and type(decoded.data) == "table" then
+				for _, srv in ipairs(decoded.data) do
+					table.insert(list, {
+						jobId = srv.id,
+						placeId = CURRENT_PLACE_ID,
+						players = tonumber(srv.playing or 0) or 0,
+						maxPlayers = tonumber(srv.maxPlayers or 12) or 12,
+					})
+				end
+			end
+		end
+	end
+
+	local uid = (LocalPlayer and LocalPlayer.UserId) or 0
+	math.randomseed(os.time() + math.floor((os.clock() % 1000) * 1000) + (uid % 10000))
+	for i = #list, 2, -1 do
+		local j = math.random(1, i)
+		list[i], list[j] = list[j], list[i]
+	end
+	return list
+end
+
+local queuedOnTeleport = false
+local function queueScannerForNextServer()
+	if not CONFIG.AutoReExecOnHop or queuedOnTeleport then return end
+	local qFunc = queue_on_teleport
+		or (syn and syn.queue_on_teleport)
+		or (fluxus and fluxus.queue_on_teleport)
+		or queueonteleport
+	if type(qFunc) ~= "function" then return end
+
+	local url = tostring(CONFIG.ScriptUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if url == "" then return end
+
+	queuedOnTeleport = true
+	local code = string.format(
+		"repeat task.wait(0.2) until game:IsLoaded(); loadstring(game:HttpGet(%q))()",
+		url
+	)
+	pcall(qFunc, code)
+end
+
+local function hopToNextServer()
+	if isTeleporting then return end
+	local list = fetchRandomServers()
+	local now = os.time()
+	local picked = nil
+
+	for _, srv in ipairs(list) do
+		local jid = srv.jobId
+		if jid and jid ~= "" and jid ~= CURRENT_JOB_ID and srv.players < srv.maxPlayers then
+			local exp = visitedJobs[jid]
+			if not exp or exp <= now then
+				picked = srv
+				break
+			end
+		end
+	end
+
+	if not picked then
+		for _, srv in ipairs(list) do
+			local jid = srv.jobId
+			if jid and jid ~= "" and jid ~= CURRENT_JOB_ID and srv.players < srv.maxPlayers then
+				picked = srv
+				break
+			end
+		end
+	end
+
+	if not picked then
+		statusText = "Không lấy được server mới, thử lại sau 2s..."
+		refreshUI()
+		return
+	end
+
+	isTeleporting = true
+	teleportStartedAt = os.clock()
+	visitedJobs[picked.jobId] = now + CONFIG.VisitedTTL
+	saveVisited()
+
+	statusText = string.format("🚀 Đang hop sang #%s (%d/%d)...", string.sub(picked.jobId, 1, 6), picked.players, picked.maxPlayers)
+	refreshUI()
+
+	-- Báo trừ 1 người ở server cũ
+	if CURRENT_JOB_ID ~= "" then
+		task.spawn(function()
+			apiPost("/api/release", {
+				jobId = CURRENT_JOB_ID,
+				account = ACCOUNT_NAME,
+				reason = "leaving",
+			})
+		end)
+	end
+
+	queueScannerForNextServer()
+
+	local ok, err = pcall(function()
+		TeleportService:TeleportToPlaceInstance(picked.placeId, picked.jobId, LocalPlayer)
+	end)
+	if not ok then
+		isTeleporting = false
+		statusText = "Lỗi teleport: " .. tostring(err)
+		refreshUI()
+	end
+end
+
+TeleportService.TeleportInitFailed:Connect(function(player)
+	if player ~= LocalPlayer then return end
+	isTeleporting = false
+	statusText = "Vào SV thất bại -> Đổi SV khác..."
+	refreshUI()
+end)
+
+-- ===================== AUTO ENTER GAME =====================
+task.spawn(function()
+	if not CONFIG.AutoEnterGame then return end
+	local cooldown = 0
+	while not isDestroyed do
+		if LocalPlayer:FindFirstChild("DataLoaded") then
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			local loadingGui = pg and pg:FindFirstChild("LoadingScreen")
+			local playBtn = loadingGui and loadingGui:FindFirstChild("Play", true)
+			local char = LocalPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local stillInMenu = (playBtn and playBtn:IsA("GuiObject") and playBtn.Visible) or (hrp and hrp.Anchored)
+			if stillInMenu and os.clock() - cooldown >= 2 then
+				cooldown = os.clock()
+				if playBtn and typeof(firesignal) == "function" then
+					pcall(firesignal, playBtn.MouseButton1Click)
+				end
+				pcall(function()
+					local etc = ReplicatedStorage:FindFirstChild("Chest")
+						and ReplicatedStorage.Chest:FindFirstChild("Remotes")
+						and ReplicatedStorage.Chest.Remotes:FindFirstChild("Functions")
+						and ReplicatedStorage.Chest.Remotes.Functions:FindFirstChild("EtcFunction")
+					if etc then
+						etc:InvokeServer("EnterTheGame", {})
+					end
+				end)
+				if hrp and hrp.Anchored then
+					pcall(function() hrp.Anchored = false end)
+				end
+			end
+		end
+		task.wait(0.5)
+	end
+end)
+
+-- ===================== LUỒNG QUÉT CHÍNH =====================
+task.spawn(function()
+	local waitStart = os.clock()
+	statusText = "⏳ Đang chờ Pose load..."
+	refreshUI()
+
+	while not isDestroyed and (os.clock() - waitStart) < CONFIG.WaitPoseTimeout do
+		local _, poseSec = getPoseSeaInfo()
+		if poseSec ~= nil then
+			break
+		end
+		task.wait(0.25)
+	end
+
+	local poseText, poseSec, isHydra = getPoseSeaInfo()
+	local bossAlive = isBossAlive()
+	local chestCount = getChestCount()
+	local island = isIslandSpawned()
+
+	poseTextCache = poseText
+	bossTagCache = isHydra and "[HD]" or "[SK]"
+
+	if CURRENT_JOB_ID ~= "" and (bossAlive or chestCount > 0 or poseSec ~= nil) then
+		statusText = "📡 Đang gửi dữ liệu lên API..."
+		refreshUI()
+		local res, err = apiPost("/api/report", {
+			jobId = CURRENT_JOB_ID,
+			placeId = CURRENT_PLACE_ID,
+			poseText = poseText,
+			poseSec = poseSec,
+			isHydra = isHydra,
+			bossAlive = bossAlive,
+			hasChest = chestCount > 0,
+			chestCount = chestCount,
+			islandSpawned = island,
+			players = #Players:GetPlayers(),
+			maxPlayers = Players.MaxPlayers or 12,
+			reporter = ACCOUNT_NAME,
+		})
+		if res then
+			scanCount = scanCount + 1
+			statusText = string.format("✅ Đã đẩy API (%s %s) -> Chuẩn bị hop!", bossTagCache, poseText)
+		else
+			statusText = "⚠️ Lỗi gửi API: " .. tostring(err)
+		end
+	else
+		statusText = "⚠️ Chưa đọc được Pose -> Hop server khác..."
+	end
+	refreshUI()
+
+	task.wait(CONFIG.DelayBeforeHop)
+
+	while not isDestroyed do
+		if isTeleporting and (os.clock() - teleportStartedAt) > 10 then
+			isTeleporting = false
+		end
+		if isRunning and not isTeleporting then
+			hopToNextServer()
+		end
+		task.wait(1.5)
+	end
+end)
+
+refreshUI()
