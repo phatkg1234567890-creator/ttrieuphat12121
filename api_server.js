@@ -33,6 +33,7 @@ const FULL_COOLDOWN_MS = 30 * 1000;      // Tạm bỏ qua server báo đầy tr
 /** @type {Map<string, any>} */
 const servers = new Map();
 let dbDirty = false;
+let apiAssignUnlocked = false;
 
 function loadDb() {
 	try {
@@ -275,16 +276,17 @@ const server = http.createServer(async (req, res) => {
 		const leadSec = Number(url.searchParams.get("leadSec") || 120);
 		const hydraLeadSec = Number(url.searchParams.get("hydraLeadSec") || 300);
 		const minServers = Number(url.searchParams.get("minServers") || 0);
+		const resumeScanBelow = Number(url.searchParams.get("resumeScanBelow") || 0);
 		const currentJobId = String(url.searchParams.get("currentJobId") || "").trim();
 
-		if (minServers > 0 && servers.size < minServers) {
-			return sendJson(res, 200, {
-				ok: true,
-				assigned: false,
-				totalServers: servers.size,
-				minServers,
-				reason: "Collecting servers before API assign",
-			});
+		let apiUnlockedNow = true;
+		if (minServers > 0) {
+			if (!apiAssignUnlocked && servers.size >= minServers) {
+				apiAssignUnlocked = true;
+			} else if (apiAssignUnlocked && resumeScanBelow > 0 && servers.size < resumeScanBelow) {
+				apiAssignUnlocked = false;
+			}
+			apiUnlockedNow = apiAssignUnlocked;
 		}
 
 		const candidates = [];
@@ -305,6 +307,11 @@ const server = http.createServer(async (req, res) => {
 			const alreadyLooted = Boolean(srv.lootedBy && srv.lootedBy[account] > now);
 			if (alreadyLooted) continue;
 			const chestActive = chestRemainingSec >= MIN_CHEST_ASSIGN_SEC;
+
+			// Khi chưa đủ 150 server (apiUnlockedNow == false), chỉ gán ngoại lệ nếu có RƯƠNG HYDRA còn trống chỗ
+			if (!apiUnlockedNow) {
+				if (!(srv.isHydra === true && chestActive && !isLikelyFull)) continue;
+			}
 
 			const remainingSec = getRemainingSec(srv, now);
 			const isDeadCycle = Boolean(srv.deadCycleUntil && srv.deadCycleUntil > now);
@@ -337,7 +344,11 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, 200, {
 				ok: true,
 				assigned: false,
-				reason: "No server ready within leadSec",
+				apiUnlocked: apiUnlockedNow,
+				totalServers: servers.size,
+				minServers,
+				resumeScanBelow,
+				reason: apiUnlockedNow ? "No server ready within leadSec" : "Collecting servers before API assign",
 			});
 		}
 
@@ -373,6 +384,7 @@ const server = http.createServer(async (req, res) => {
 		return sendJson(res, 200, {
 			ok: true,
 			assigned: true,
+			apiUnlocked: apiUnlockedNow,
 			totalServers: servers.size,
 			candidatesCount: serverList.length,
 			servers: serverList,
