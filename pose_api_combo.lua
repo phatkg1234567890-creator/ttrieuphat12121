@@ -26,7 +26,7 @@ local CONFIG = {
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
-	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
+	HydraLeadSeconds = 150,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 150,               -- Đạt >= 150 server mới mở khóa đi API
 	ResumeScanBelowServers = 100,         -- Khi tụt xuống dưới 100 server thì quay lại hop quét tiếp cho tới 150
 	ReportInterval = 45,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
