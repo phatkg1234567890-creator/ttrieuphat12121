@@ -1323,29 +1323,44 @@ end
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
 
-	-- Nếu đang chế độ HYDRA: ưu tiên hop vào các server trong khung 0-45p trước 11 mốc Hydra (cả <24h và >24h)
+	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server trong khung 0-45p trước 11 mốc Hydra (không hop bừa ra ngoài khung)
 	if CONFIG.BossMode == "HYDRA" then
 		local nowUnix = os.time()
-		local hydraHits = {}
+		local hydraPreferred, hydraAny = {}, {}
 		for _, srv in ipairs(candidates) do
 			local p = tonumber(srv.players or 0) or 0
-			if p >= 1 and p <= 9 and p < (srv.maxPlayers or 12) then
+			if p < (srv.maxPlayers or 12) then
 				local dist = getHydraPreScanDistance(srv.createdAt, nowUnix)
 				if dist ~= nil then
 					srv._hydraDist = dist
-					table.insert(hydraHits, srv)
+					table.insert(hydraAny, srv)
+					if p >= 1 and p <= 9 then
+						table.insert(hydraPreferred, srv)
+					end
 				end
 			end
 		end
-		if #hydraHits > 0 then
-			shuffleCandidates(hydraHits)
-			table.sort(hydraHits, function(a, b)
+		if #hydraPreferred > 0 then
+			shuffleCandidates(hydraPreferred)
+			table.sort(hydraPreferred, function(a, b)
 				return (a._hydraDist or 9999) < (b._hydraDist or 9999)
 			end)
-			if hopFromCandidates(hydraHits, "🐉 Quét mốc Hydra -> SV", "HOP") then
+			if hopFromCandidates(hydraPreferred, "🐉 Quét mốc Hydra -> SV", "HOP") then
 				return
 			end
 		end
+		if #hydraAny > 0 then
+			shuffleCandidates(hydraAny)
+			table.sort(hydraAny, function(a, b)
+				return (a._hydraDist or 9999) < (b._hydraDist or 9999)
+			end)
+			if hopFromCandidates(hydraAny, "🐉 Quét mốc Hydra -> SV", "HOP") then
+				return
+			end
+		end
+		uiState.holdLine = "⏳ Chưa có SV trong khung Hydra -> Đang quét lại..."
+		refreshUI()
+		return
 	end
 
 	local preferred = {}
@@ -1513,7 +1528,7 @@ task.spawn(function()
 				chestLootDone = false
 				uiState.holdLine = "⚔️ Boss đang sống -> Giữ server!"
 				refreshUI()
-			elseif #chests > 0 and CONFIG.AutoCollectChest and not chestLootDone then
+			elseif #chests > 0 and CONFIG.AutoCollectChest and not chestLootDone and ((uiState.serverSource == "API") or seenBossAlive) then
 				zeroPoseSince = nil
 				if not firstChestLootedAt then
 					firstChestLootedAt = os.clock()
@@ -1621,7 +1636,7 @@ end)
 local seenChests = setmetatable({}, { __mode = "k" })
 task.spawn(function()
 	while not isDestroyed do
-		if CONFIG.AutoCollectChest and not isTeleporting then
+		if CONFIG.AutoCollectChest and not isTeleporting and ((uiState.serverSource == "API") or seenBossAlive) then
 			local chests = getActiveChests()
 			local boss = findActiveBoss()
 			if #chests > 0 and not boss and not chestLootDone then
