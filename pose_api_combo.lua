@@ -26,9 +26,9 @@ local CONFIG = {
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
-	HydraLeadSeconds = 150,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
-	MinServersForApi = 150,               -- Đạt >= 150 server mới mở khóa đi API
-	ResumeScanBelowServers = 100,         -- Khi tụt xuống dưới 100 server thì quay lại hop quét tiếp cho tới 150
+	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
+	MinServersForApi = 0,                 -- 0 = không giới hạn, có server hợp lệ trên API là vào ngay
+	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100, hết API thì tự hop quét tiếp
 	ReportInterval = 45,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
 	AssignCheckInterval = 1.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
@@ -1145,7 +1145,7 @@ local function formatApiReason(item)
 	end
 end
 
-local function tryNextQueuedApiServer(allowRetryAll)
+local function tryNextQueuedApiServer()
 	local nowClock = os.clock()
 	while #pendingApiQueue > 0 do
 		local item = table.remove(pendingApiQueue, 1)
@@ -1162,30 +1162,7 @@ local function tryNextQueuedApiServer(allowRetryAll)
 		end
 	end
 
-	if not allowRetryAll then
-		return false
-	end
-
-	-- Nếu tất cả server API đều bị báo full/lỗi -> xóa danh sách lỗi và thử lại từ server ưu tiên đầu tiên
-	if #lastApiServers > 0 then
-		failedApiJobs = {}
-		for _, srv in ipairs(lastApiServers) do
-			local jid = srv and srv.jobId and tostring(srv.jobId) or ""
-			if jid ~= "" and jid ~= CURRENT_JOB_ID and not isServerLootedLocal(jid) then
-				table.insert(pendingApiQueue, srv)
-			end
-		end
-		if #pendingApiQueue > 0 then
-			local first = table.remove(pendingApiQueue, 1)
-			teleportToJob(
-				tonumber(first.placeId or CURRENT_PLACE_ID),
-				tostring(first.jobId),
-				"🔄 Full hết -> Thử lại " .. formatApiReason(first),
-				"API"
-			)
-			return true
-		end
-	end
+	-- Hết hàng đợi hiện tại -> trả false để vòng lặp chính gọi lại /api/assign lấy danh sách mới nhất
 	return false
 end
 
@@ -1208,10 +1185,10 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
 	-- Nghỉ 0.8s trước khi thử server tiếp theo để tránh Roblox chặn spam Teleport
 	task.delay(0.8, function()
 		if isDestroyed or isTeleporting then return end
-		if tryNextQueuedApiServer(false) then
+		if tryNextQueuedApiServer() then
 			return
 		end
-		uiState.holdLine = "Vào SV thất bại -> Đang tìm SV khác..."
+		uiState.holdLine = "Full hết -> Đang lấy danh sách API mới..."
 		refreshUI()
 	end)
 end)
@@ -1315,6 +1292,19 @@ end
 
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
+	local preferred = {}
+	for _, srv in ipairs(candidates) do
+		local p = tonumber(srv.players or 0) or 0
+		if p >= 1 and p <= 9 and p < (srv.maxPlayers or 12) then
+			table.insert(preferred, srv)
+		end
+	end
+	if #preferred > 0 then
+		shuffleCandidates(preferred)
+		if hopFromCandidates(preferred, "Không có boss -> Đổi SV", "HOP") then
+			return
+		end
+	end
 	shuffleCandidates(candidates)
 	hopFromCandidates(candidates, "Không có boss -> Đổi SV", "HOP")
 end
@@ -1350,9 +1340,19 @@ local function teleportToAssignedServer(res)
 		table.insert(pendingApiQueue, res)
 		table.insert(lastApiServers, res)
 	end
-	-- Khi đang gom < 150 server (apiUnlocked == false) mà Rương Hydra bị full -> không thử lại mà đi hop quét tiếp
-	local allowRetryAll = (res.apiUnlocked ~= false)
-	return tryNextQueuedApiServer(allowRetryAll)
+	if tryNextQueuedApiServer() then
+		return true
+	end
+
+	-- Khi đã mở khóa API (>= 150 server) mà toàn bộ danh sách mới đều vừa bị full -> xóa failedApiJobs thử lại từ đầu danh sách mới
+	if res.apiUnlocked ~= false and #lastApiServers > 0 then
+		failedApiJobs = {}
+		for _, srv in ipairs(lastApiServers) do
+			table.insert(pendingApiQueue, srv)
+		end
+		return tryNextQueuedApiServer()
+	end
+	return false
 end
 
 local function hopToLeastPopulatedServer()
