@@ -22,15 +22,15 @@ end
 
 -- ===================== CẤU HÌNH =====================
 local CONFIG = {
-	ApiBaseUrl = "https://std-publisher-organization-native.trycloudflare.com", -- URL Cloudflare Worker
+	ApiBaseUrl = "https://henderson-fonts-reward-inner.trycloudflare.com", -- URL Cloudflare Worker
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
-	HydraLeadSeconds = 180,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
+	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 0,                 -- 0 = không giới hạn cho SK/BOTH, có server hợp lệ trên API là vào ngay
 	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100 cho SK/BOTH
-	HydraMinServersForApi = 35,           -- Riêng Hydra: đạt >= 50 server Hydra mới mở khóa đi API
-	HydraResumeScanBelow = 10,            -- Riêng Hydra: tụt dưới 20 server Hydra thì quay lại hop quét cho tới 50
+	HydraMinServersForApi = 50,           -- Riêng Hydra: đạt >= 50 server Hydra mới mở khóa đi API
+	HydraResumeScanBelow = 20,            -- Riêng Hydra: tụt dưới 20 server Hydra thì quay lại hop quét cho tới 50
 	ReportInterval = 45,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
 	AssignCheckInterval = 1.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
@@ -1344,23 +1344,28 @@ local function getHydraPreScanDistance(createdAt, nowUnix)
 	return nil
 end
 
+local function getHydraWindowCandidates(candidates)
+	local nowUnix = os.time()
+	local hydraHits = {}
+	for _, srv in ipairs(candidates) do
+		local p = tonumber(srv.players or 0) or 0
+		if p < (srv.maxPlayers or 12) then
+			local dist = getHydraPreScanDistance(srv.createdAt, nowUnix)
+			if dist ~= nil then
+				srv._hydraDist = dist
+				table.insert(hydraHits, srv)
+			end
+		end
+	end
+	return hydraHits
+end
+
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
 
 	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server trong khung 0-45p trước 11 mốc Hydra (không cần lọc 9/12, chỉ cần chưa full)
 	if CONFIG.BossMode == "HYDRA" then
-		local nowUnix = os.time()
-		local hydraHits = {}
-		for _, srv in ipairs(candidates) do
-			local p = tonumber(srv.players or 0) or 0
-			if p < (srv.maxPlayers or 12) then
-				local dist = getHydraPreScanDistance(srv.createdAt, nowUnix)
-				if dist ~= nil then
-					srv._hydraDist = dist
-					table.insert(hydraHits, srv)
-				end
-			end
-		end
+		local hydraHits = getHydraWindowCandidates(candidates)
 		if #hydraHits > 0 then
 			shuffleCandidates(hydraHits)
 			if hopFromCandidates(hydraHits, "🐉 Quét mốc Hydra -> SV", "HOP") then
@@ -1438,7 +1443,18 @@ local function teleportToAssignedServer(res)
 end
 
 local function hopToLeastPopulatedServer()
-	-- Sang server ít người nhất trước để nhường slot, sau đó ở server mới mới kiểm tra API
+	-- Nếu đang chế độ HYDRA: sau khi nhặt rương xong -> qua thẳng server trong mốc Hydra
+	if CONFIG.BossMode == "HYDRA" then
+		local hydraHits = getHydraWindowCandidates(fetchCandidateServers(false))
+		if #hydraHits > 0 then
+			shuffleCandidates(hydraHits)
+			if hopFromCandidates(hydraHits, "🎁 Nhường slot -> SV mốc Hydra", "HOP") then
+				return
+			end
+		end
+	end
+
+	-- Sang server ít người nhất để nhường slot, sau đó ở server mới mới kiểm tra API
 	local candidates = fetchCandidateServers(true)
 	table.sort(candidates, function(a, b)
 		return (a.players or 999) < (b.players or 999)
