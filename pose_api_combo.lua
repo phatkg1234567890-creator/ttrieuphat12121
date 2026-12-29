@@ -22,7 +22,7 @@ end
 
 -- ===================== CẤU HÌNH =====================
 local CONFIG = {
-	ApiBaseUrl = "std-publisher-organization-native.trycloudflare.com", -- URL Cloudflare Worker
+	ApiBaseUrl = "https://std-publisher-organization-native.trycloudflare.com/", -- URL Cloudflare Worker
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
