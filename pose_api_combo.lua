@@ -518,10 +518,6 @@ local function doNormalAttack(tool)
 	if tool then
 		pcall(function() tool:Activate() end)
 	end
-	pcall(function()
-		VirtualUser:CaptureController()
-		VirtualUser:ClickButton1(Vector2.new())
-	end)
 end
 
 local function doesModeMatch(isHydra)
