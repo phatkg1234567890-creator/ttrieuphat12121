@@ -26,9 +26,11 @@ local CONFIG = {
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
-	HydraLeadSeconds = 180,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
-	MinServersForApi = 0,                 -- 0 = không giới hạn, có server hợp lệ trên API là vào ngay
-	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100, hết API thì tự hop quét tiếp
+	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
+	MinServersForApi = 0,                 -- 0 = không giới hạn cho SK/BOTH, có server hợp lệ trên API là vào ngay
+	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100 cho SK/BOTH
+	HydraMinServersForApi = 50,           -- Riêng Hydra: đạt >= 50 server Hydra mới mở khóa đi API
+	HydraResumeScanBelow = 20,            -- Riêng Hydra: tụt dưới 20 server Hydra thì quay lại hop quét cho tới 50
 	ReportInterval = 45,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
 	AssignCheckInterval = 1.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
@@ -1216,6 +1218,7 @@ local function fetchCandidateServers(preferPublicAsc)
 						placeId = tonumber(srv.PlaceId or CURRENT_PLACE_ID) or CURRENT_PLACE_ID,
 						players = tonumber(srv.Players or srv.Playing or 0) or 0,
 						maxPlayers = tonumber(srv.MaxPlayers or 12) or 12,
+						createdAt = tonumber(srv.CreatedAt),
 					})
 				end
 			end
@@ -1290,8 +1293,61 @@ local function shuffleCandidates(tbl)
 	end
 end
 
+local HYDRA_UPTIME_WINDOWS = {
+	{ min = 15360,  max = 15780 },  -- H1: 04:16 - 04:23
+	{ min = 31380,  max = 31800 },  -- H2: 08:43 - 08:50
+	{ min = 47280,  max = 47700 },  -- H3: 13:08 - 13:15
+	{ min = 63300,  max = 63780 },  -- H4: 17:35 - 17:43
+	{ min = 79080,  max = 79560 },  -- H5: 21:58 - 22:06
+	{ min = 95040,  max = 95520 },  -- H6: 26:24 - 26:32
+	{ min = 111000, max = 111480 }, -- H7: 30:50 - 30:58
+	{ min = 126900, max = 127440 }, -- H8: 35:15 - 35:24
+	{ min = 142860, max = 143400 }, -- H9: 39:41 - 39:50
+	{ min = 158820, max = 159360 }, -- H10: 44:07 - 44:16
+	{ min = 174720, max = 175260 }, -- H11: 48:32 - 48:41
+}
+local HYDRA_PRE_SCAN_SEC = 2700 -- Quét trước mốc Hydra 45 phút (0 - 45p)
+
+local function getHydraPreScanDistance(createdAt, nowUnix)
+	if type(createdAt) ~= "number" or createdAt <= 0 then return nil end
+	local uptime = nowUnix - createdAt
+	if uptime < 0 then return nil end
+	for _, w in ipairs(HYDRA_UPTIME_WINDOWS) do
+		if uptime >= (w.min - HYDRA_PRE_SCAN_SEC) and uptime <= w.max then
+			return math.max(0, w.min - uptime)
+		end
+	end
+	return nil
+end
+
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
+
+	-- Nếu đang chế độ HYDRA: ưu tiên hop vào các server trong khung 0-45p trước 11 mốc Hydra (cả <24h và >24h)
+	if CONFIG.BossMode == "HYDRA" then
+		local nowUnix = os.time()
+		local hydraHits = {}
+		for _, srv in ipairs(candidates) do
+			local p = tonumber(srv.players or 0) or 0
+			if p >= 1 and p <= 9 and p < (srv.maxPlayers or 12) then
+				local dist = getHydraPreScanDistance(srv.createdAt, nowUnix)
+				if dist ~= nil then
+					srv._hydraDist = dist
+					table.insert(hydraHits, srv)
+				end
+			end
+		end
+		if #hydraHits > 0 then
+			shuffleCandidates(hydraHits)
+			table.sort(hydraHits, function(a, b)
+				return (a._hydraDist or 9999) < (b._hydraDist or 9999)
+			end)
+			if hopFromCandidates(hydraHits, "🐉 Quét mốc Hydra -> SV", "HOP") then
+				return
+			end
+		end
+	end
+
 	local preferred = {}
 	for _, srv in ipairs(candidates) do
 		local p = tonumber(srv.players or 0) or 0
@@ -1311,13 +1367,15 @@ end
 
 local function tryAssignFromApi(overrideMode)
 	local query = string.format(
-		"/api/assign?account=%s&mode=%s&leadSec=%d&hydraLeadSec=%d&minServers=%d&resumeScanBelow=%d&currentJobId=%s",
+		"/api/assign?account=%s&mode=%s&leadSec=%d&hydraLeadSec=%d&minServers=%d&resumeScanBelow=%d&hydraMinServers=%d&hydraResumeBelow=%d&currentJobId=%s",
 		HttpService:UrlEncode(ACCOUNT_NAME),
 		HttpService:UrlEncode(overrideMode or CONFIG.BossMode),
 		CONFIG.LeadSeconds,
 		CONFIG.HydraLeadSeconds,
 		CONFIG.MinServersForApi,
 		CONFIG.ResumeScanBelowServers,
+		CONFIG.HydraMinServersForApi,
+		CONFIG.HydraResumeScanBelow,
 		HttpService:UrlEncode(CURRENT_JOB_ID)
 	)
 	return apiRequest("GET", query, nil)
@@ -1379,9 +1437,14 @@ local function findNextServerAndHop(statusMsg)
 	if teleportToAssignedServer(res) then
 		return
 	end
-	if res and type(res.totalServers) == "number" and res.apiUnlocked == false then
-		uiState.holdLine = string.format("📡 Gom API (%d/%d | <%d quét lại) -> Hop...", res.totalServers, CONFIG.MinServersForApi, CONFIG.ResumeScanBelowServers)
-		refreshUI()
+	if res and res.apiUnlocked == false then
+		if CONFIG.BossMode == "HYDRA" and type(res.hydraTotal) == "number" then
+			uiState.holdLine = string.format("🐉 Gom Hydra (%d/%d | <%d quét lại) -> Hop...", res.hydraTotal, CONFIG.HydraMinServersForApi, CONFIG.HydraResumeScanBelow)
+			refreshUI()
+		elseif type(res.totalServers) == "number" then
+			uiState.holdLine = string.format("📡 Gom API (%d/%d | <%d quét lại) -> Hop...", res.totalServers, CONFIG.MinServersForApi, CONFIG.ResumeScanBelowServers)
+			refreshUI()
+		end
 	end
 	hopRandomToScanPose()
 end
