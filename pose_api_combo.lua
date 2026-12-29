@@ -1195,28 +1195,52 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
 	end)
 end)
 
+local cachedRemoteServers = nil
+local cachedRemoteVersion = nil
+local lastRemoteFetchClock = 0
+
 local function fetchCandidateServers(preferPublicAsc)
 	local candidateServers = {}
 
 	if not preferPublicAsc then
-		local ok, remote = pcall(function()
-			return ReplicatedStorage:WaitForChild("Chest")
-				:WaitForChild("Assets")
-				:WaitForChild("Modules")
-				:WaitForChild("Network")
-				:WaitForChild("ClientNetwork")
-				:WaitForChild("GetServerLists")
-		end)
-		if ok and remote then
-			local fetchOk, servers = pcall(function()
-				return remote:InvokeServer(nil)
+		local servers = nil
+		if cachedRemoteServers and #cachedRemoteServers > 0 and (os.clock() - lastRemoteFetchClock) < 4 then
+			servers = cachedRemoteServers
+		else
+			local ok, remote = pcall(function()
+				return ReplicatedStorage:WaitForChild("Chest")
+					:WaitForChild("Assets")
+					:WaitForChild("Modules")
+					:WaitForChild("Network")
+					:WaitForChild("ClientNetwork")
+					:WaitForChild("GetServerLists")
 			end)
-			if fetchOk and type(servers) == "table" then
-				for _, srv in ipairs(servers) do
+			if ok and remote then
+				local fetchOk, resData, resVer = pcall(function()
+					return remote:InvokeServer(cachedRemoteVersion)
+				end)
+				lastRemoteFetchClock = os.clock()
+				if fetchOk then
+					if type(resVer) == "number" then
+						cachedRemoteVersion = resVer
+					end
+					if type(resData) == "table" and #resData > 0 then
+						cachedRemoteServers = resData
+						servers = resData
+					elseif cachedRemoteServers and #cachedRemoteServers > 0 then
+						servers = cachedRemoteServers
+					end
+				end
+			end
+		end
+
+		if type(servers) == "table" then
+			for _, srv in ipairs(servers) do
+				if type(srv) == "table" and srv.JobId then
 					table.insert(candidateServers, {
 						jobId = srv.JobId,
 						placeId = tonumber(srv.PlaceId or CURRENT_PLACE_ID) or CURRENT_PLACE_ID,
-						players = tonumber(srv.Players or srv.Playing or 0) or 0,
+						players = tonumber(srv.PlayerCount or srv.Players or srv.Playing or 0) or 0,
 						maxPlayers = tonumber(srv.MaxPlayers or 12) or 12,
 						createdAt = tonumber(srv.CreatedAt),
 					})
@@ -1323,38 +1347,26 @@ end
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
 
-	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server trong khung 0-45p trước 11 mốc Hydra (không hop bừa ra ngoài khung)
+	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server trong khung 0-45p trước 11 mốc Hydra (không cần lọc 9/12, chỉ cần chưa full)
 	if CONFIG.BossMode == "HYDRA" then
 		local nowUnix = os.time()
-		local hydraPreferred, hydraAny = {}, {}
+		local hydraHits = {}
 		for _, srv in ipairs(candidates) do
 			local p = tonumber(srv.players or 0) or 0
 			if p < (srv.maxPlayers or 12) then
 				local dist = getHydraPreScanDistance(srv.createdAt, nowUnix)
 				if dist ~= nil then
 					srv._hydraDist = dist
-					table.insert(hydraAny, srv)
-					if p >= 1 and p <= 9 then
-						table.insert(hydraPreferred, srv)
-					end
+					table.insert(hydraHits, srv)
 				end
 			end
 		end
-		if #hydraPreferred > 0 then
-			shuffleCandidates(hydraPreferred)
-			table.sort(hydraPreferred, function(a, b)
+		if #hydraHits > 0 then
+			shuffleCandidates(hydraHits)
+			table.sort(hydraHits, function(a, b)
 				return (a._hydraDist or 9999) < (b._hydraDist or 9999)
 			end)
-			if hopFromCandidates(hydraPreferred, "🐉 Quét mốc Hydra -> SV", "HOP") then
-				return
-			end
-		end
-		if #hydraAny > 0 then
-			shuffleCandidates(hydraAny)
-			table.sort(hydraAny, function(a, b)
-				return (a._hydraDist or 9999) < (b._hydraDist or 9999)
-			end)
-			if hopFromCandidates(hydraAny, "🐉 Quét mốc Hydra -> SV", "HOP") then
+			if hopFromCandidates(hydraHits, "🐉 Quét mốc Hydra -> SV", "HOP") then
 				return
 			end
 		end
