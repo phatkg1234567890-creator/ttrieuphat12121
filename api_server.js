@@ -339,11 +339,6 @@ const server = http.createServer(async (req, res) => {
 			if (alreadyLooted) continue;
 			const chestActive = chestRemainingSec >= MIN_CHEST_ASSIGN_SEC;
 
-			// Khi chưa đủ 150 server (apiUnlockedNow == false), chỉ gán ngoại lệ nếu có RƯƠNG HYDRA còn trống chỗ
-			if (!apiUnlockedNow) {
-				if (!(srv.isHydra === true && chestActive && !isLikelyFull)) continue;
-			}
-
 			const remainingSec = getRemainingSec(srv, now);
 			const isDeadCycle = Boolean(srv.deadCycleUntil && srv.deadCycleUntil > now);
 			const spawnFresh =
@@ -357,6 +352,11 @@ const server = http.createServer(async (req, res) => {
 					(remainingSec === 0 && spawnFresh));
 
 			if (!srv.bossAlive && !chestActive && !upcomingReady) continue;
+
+			// Khi chưa mở khóa ngưỡng gom, vẫn ưu tiên gán ngay nếu là Hydra (Rương / Boss sống / Boss sắp ra) còn trống chỗ
+			if (!apiUnlockedNow) {
+				if (!(srv.isHydra === true && !isLikelyFull)) continue;
+			}
 
 			const assignedCount = Object.keys(srv.assignments || {}).length;
 

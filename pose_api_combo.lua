@@ -22,17 +22,17 @@ end
 
 -- ===================== CẤU HÌNH =====================
 local CONFIG = {
-	ApiBaseUrl = "https://std-publisher-organization-native.trycloudflare.com/", -- URL Cloudflare Worker
+	ApiBaseUrl = "https://std-publisher-organization-native.trycloudflare.com", -- URL Cloudflare Worker
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
-	HydraLeadSeconds = 180,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
+	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 0,                 -- 0 = không giới hạn cho SK/BOTH, có server hợp lệ trên API là vào ngay
 	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100 cho SK/BOTH
-	HydraMinServersForApi = 40,           -- Riêng Hydra: đạt >= 50 server Hydra mới mở khóa đi API
-	HydraResumeScanBelow = 5,            -- Riêng Hydra: tụt dưới 20 server Hydra thì quay lại hop quét cho tới 50
-	ReportInterval = 3,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
-	AssignCheckInterval = 1,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
+	HydraMinServersForApi = 0,            -- 0 = không khóa cứng 50 server, có Rương/Boss sống/Boss sắp ra là vào ngay
+	HydraResumeScanBelow = 0,             -- 0 = hết kèo Hydra hợp lệ trên API là tự đi hop quét tiếp
+	ReportInterval = 45,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
+	AssignCheckInterval = 1.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
 	AutoEnterGame = true,
 	AutoAttackBoss = true,
@@ -1330,15 +1330,16 @@ local HYDRA_UPTIME_WINDOWS = {
 	{ min = 158820, max = 159360 }, -- H10: 44:07 - 44:16
 	{ min = 174720, max = 175260 }, -- H11: 48:32 - 48:41
 }
-local HYDRA_PRE_SCAN_SEC = 2700 -- Quét trước mốc Hydra 45 phút (0 - 45p)
+local HYDRA_PRE_SCAN_MIN_SEC = 120  -- Cách mốc tối thiểu 2 phút
+local HYDRA_PRE_SCAN_MAX_SEC = 2700 -- Quét trước mốc Hydra trong khoảng 2 - 45 phút
 
 local function getHydraPreScanDistance(createdAt, nowUnix)
 	if type(createdAt) ~= "number" or createdAt <= 0 then return nil end
 	local uptime = nowUnix - createdAt
 	if uptime < 0 then return nil end
 	for _, w in ipairs(HYDRA_UPTIME_WINDOWS) do
-		if uptime >= (w.min - HYDRA_PRE_SCAN_SEC) and uptime <= w.max then
-			return math.max(0, w.min - uptime)
+		if uptime >= (w.min - HYDRA_PRE_SCAN_MAX_SEC) and uptime <= (w.min - HYDRA_PRE_SCAN_MIN_SEC) then
+			return w.min - uptime
 		end
 	end
 	return nil
@@ -1363,7 +1364,7 @@ end
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
 
-	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server trong khung 0-45p trước 11 mốc Hydra (không cần lọc 9/12, chỉ cần chưa full)
+	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server cách 2-45p trước 11 mốc Hydra (không cần lọc 9/12, chỉ cần chưa full)
 	if CONFIG.BossMode == "HYDRA" then
 		local hydraHits = getHydraWindowCandidates(candidates)
 		if #hydraHits > 0 then
