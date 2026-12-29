@@ -28,8 +28,8 @@ local CONFIG = {
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
 	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
-	MinServersForApi = 0,                -- Đạt >= 60 server mới mở khóa đi API
-	ResumeScanBelowServers = 0,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
+	MinServersForApi = 60,                -- Đạt >= 60 server mới mở khóa đi API
+	ResumeScanBelowServers = 10,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
 	HydraMinServersForApi = 50,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
 	HydraResumeScanBelow = 10,            -- Riêng Hydra: tụt dưới 10 server Hydra thì quay lại hop quét tiếp
 	ReportInterval = 3,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
@@ -1397,15 +1397,51 @@ local function getHydraWindowCandidates(candidates)
 	return hydraHits
 end
 
+local cachedKnownApiJobs = {}
+local lastKnownApiFetchClock = 0
+
+local function fetchKnownApiJobs()
+	if (os.clock() - lastKnownApiFetchClock) < 8 then
+		return cachedKnownApiJobs
+	end
+	local res = apiRequest("GET", "/api/servers", nil)
+	if res and res.ok and type(res.servers) == "table" then
+		local map = {}
+		for _, srv in ipairs(res.servers) do
+			if type(srv) == "table" and srv.jobId and srv.jobId ~= "" then
+				map[tostring(srv.jobId)] = true
+			end
+		end
+		cachedKnownApiJobs = map
+		lastKnownApiFetchClock = os.clock()
+	end
+	return cachedKnownApiJobs
+end
+
+local function filterOutKnownApiJobs(list, knownJobs)
+	if type(knownJobs) ~= "table" then return list end
+	local fresh = {}
+	for _, srv in ipairs(list) do
+		local jid = srv and srv.jobId and tostring(srv.jobId) or ""
+		if jid ~= "" and not knownJobs[jid] then
+			table.insert(fresh, srv)
+		end
+	end
+	return fresh
+end
+
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
+	local knownJobs = fetchKnownApiJobs()
 
-	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server cách 2-45p trước 11 mốc Hydra (không cần lọc 9/12, chỉ cần chưa full)
+	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server cách 2-45p trước 11 mốc Hydra (ưu tiên né server đã có trên API)
 	if CONFIG.BossMode == "HYDRA" then
 		local hydraHits = getHydraWindowCandidates(candidates)
 		if #hydraHits > 0 then
-			shuffleCandidates(hydraHits)
-			if hopFromCandidates(hydraHits, "🐉 Quét mốc Hydra -> SV", "HOP") then
+			local freshHits = filterOutKnownApiJobs(hydraHits, knownJobs)
+			local pool = (#freshHits > 0) and freshHits or hydraHits
+			shuffleCandidates(pool)
+			if hopFromCandidates(pool, "🐉 Quét mốc Hydra -> SV", "HOP") then
 				return
 			end
 		end
@@ -1421,9 +1457,23 @@ local function hopRandomToScanPose()
 			table.insert(preferred, srv)
 		end
 	end
+	local freshPreferred = filterOutKnownApiJobs(preferred, knownJobs)
+	if #freshPreferred > 0 then
+		shuffleCandidates(freshPreferred)
+		if hopFromCandidates(freshPreferred, "Không có boss -> Đổi SV", "HOP") then
+			return
+		end
+	end
 	if #preferred > 0 then
 		shuffleCandidates(preferred)
 		if hopFromCandidates(preferred, "Không có boss -> Đổi SV", "HOP") then
+			return
+		end
+	end
+	local freshAll = filterOutKnownApiJobs(candidates, knownJobs)
+	if #freshAll > 0 then
+		shuffleCandidates(freshAll)
+		if hopFromCandidates(freshAll, "Không có boss -> Đổi SV", "HOP") then
 			return
 		end
 	end
