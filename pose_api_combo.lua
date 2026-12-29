@@ -26,7 +26,7 @@ local CONFIG = {
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
-	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
+	HydraLeadSeconds = 180,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 0,                 -- 0 = không giới hạn cho SK/BOTH, có server hợp lệ trên API là vào ngay
 	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100 cho SK/BOTH
 	HydraMinServersForApi = 35,           -- Riêng Hydra: đạt >= 50 server Hydra mới mở khóa đi API
