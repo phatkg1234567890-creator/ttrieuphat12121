@@ -1336,8 +1336,8 @@ local HYDRA_UPTIME_WINDOWS = {
 	{ min = 158820, max = 159360 }, -- H10: 44:07 - 44:16
 	{ min = 174720, max = 175260 }, -- H11: 48:32 - 48:41
 }
-local HYDRA_PRE_SCAN_MIN_SEC = 120  -- Cách mốc tối thiểu 2 phút
-local HYDRA_PRE_SCAN_MAX_SEC = 2700 -- Quét trước mốc Hydra trong khoảng 2 - 45 phút
+local HYDRA_PRE_SCAN_MIN_SEC = 180  -- Cách mốc tối thiểu 2 phút
+local HYDRA_PRE_SCAN_MAX_SEC = 3300 -- Quét trước mốc Hydra trong khoảng 2 - 45 phút
 
 local function getHydraPreScanDistance(createdAt, nowUnix)
 	if type(createdAt) ~= "number" or createdAt <= 0 then return nil end
