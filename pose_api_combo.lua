@@ -29,8 +29,8 @@ local CONFIG = {
 	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 0,                 -- 0 = không giới hạn cho SK/BOTH, có server hợp lệ trên API là vào ngay
 	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100 cho SK/BOTH
-	HydraMinServersForApi = 50,           -- Riêng Hydra: đạt >= 50 server Hydra mới mở khóa đi API
-	HydraResumeScanBelow = 20,            -- Riêng Hydra: tụt dưới 20 server Hydra thì quay lại hop quét cho tới 50
+	HydraMinServersForApi = 35,           -- Riêng Hydra: đạt >= 50 server Hydra mới mở khóa đi API
+	HydraResumeScanBelow = 10,            -- Riêng Hydra: tụt dưới 20 server Hydra thì quay lại hop quét cho tới 50
 	ReportInterval = 45,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
 	AssignCheckInterval = 1.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
