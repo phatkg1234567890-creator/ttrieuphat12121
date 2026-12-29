@@ -29,7 +29,7 @@ local CONFIG = {
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
 	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 0,                -- Đạt >= 60 server mới mở khóa đi API
-	ResumeScanBelowServers = 10,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
+	ResumeScanBelowServers = 0,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
 	HydraMinServersForApi = 60,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
 	HydraResumeScanBelow = 10,            -- Riêng Hydra: tụt dưới 10 server Hydra thì quay lại hop quét tiếp
 	ReportInterval = 3,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
