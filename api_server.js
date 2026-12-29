@@ -116,6 +116,25 @@ function getRemainingSec(srv, now = Date.now()) {
 	return null;
 }
 
+function getChestRemainingSec(srv, now = Date.now()) {
+	if (srv.bossAlive) return 0;
+	const explicitSec =
+		srv.chestExpiresAt && srv.chestExpiresAt > now
+			? Math.ceil((srv.chestExpiresAt - now) / 1000)
+			: 0;
+	const isDeadCycle = Boolean(srv.deadCycleUntil && srv.deadCycleUntil > now);
+	let spawnWindowSec = 0;
+	if (
+		!isDeadCycle &&
+		typeof srv.estimatedSpawnAt === "number" &&
+		now >= srv.estimatedSpawnAt &&
+		now - srv.estimatedSpawnAt <= SPAWN_WINDOW_MS
+	) {
+		spawnWindowSec = Math.ceil((SPAWN_WINDOW_MS - (now - srv.estimatedSpawnAt)) / 1000);
+	}
+	return Math.max(explicitSec, spawnWindowSec);
+}
+
 function matchesMode(srv, mode) {
 	const m = String(mode || "BOTH").toUpperCase();
 	if (m === "BOTH") return true;
@@ -300,10 +319,7 @@ const server = http.createServer(async (req, res) => {
 					srv.players >= srv.maxPlayers &&
 					now - (srv.updatedAt || 0) < 20 * 1000);
 
-			const chestRemainingSec =
-				srv.chestExpiresAt && srv.chestExpiresAt > now
-					? Math.ceil((srv.chestExpiresAt - now) / 1000)
-					: 0;
+			const chestRemainingSec = getChestRemainingSec(srv, now);
 			const alreadyLooted = Boolean(srv.lootedBy && srv.lootedBy[account] > now);
 			if (alreadyLooted) continue;
 			const chestActive = chestRemainingSec >= MIN_CHEST_ASSIGN_SEC;
@@ -352,11 +368,16 @@ const server = http.createServer(async (req, res) => {
 			});
 		}
 
-		// Ưu tiên: Server còn trống trước -> Toàn bộ nhóm Hydra (Rương Hydra => Boss Hydra sống => Chờ Hydra) -> Nhóm Sea King (Rương SK => Boss SK sống => Chờ SK)
+		// Ưu tiên: Server còn trống trước -> Toàn bộ nhóm Hydra -> Nhóm Sea King
+		// Trong nhóm cùng có rương: chia đều acc (ít acc được gán nhất trước -> rương sắp hết giờ nhất trước)
 		candidates.sort((a, b) => {
 			if (a.isLikelyFull !== b.isLikelyFull) return a.isLikelyFull ? 1 : -1;
 			if (Boolean(a.srv.isHydra) !== Boolean(b.srv.isHydra)) return a.srv.isHydra ? -1 : 1;
 			if (a.chestActive !== b.chestActive) return a.chestActive ? -1 : 1;
+			if (a.chestActive && b.chestActive) {
+				if (a.assignedCount !== b.assignedCount) return a.assignedCount - b.assignedCount;
+				return a.chestRemainingSec - b.chestRemainingSec;
+			}
 			if (a.srv.bossAlive !== b.srv.bossAlive) return a.srv.bossAlive ? -1 : 1;
 			if (a.spawnAt !== b.spawnAt) return a.spawnAt - b.spawnAt;
 			return a.assignedCount - b.assignedCount;
@@ -465,11 +486,8 @@ const server = http.createServer(async (req, res) => {
 				poseText: srv.poseText,
 				remainingSec: getRemainingSec(srv, now),
 				bossAlive: srv.bossAlive,
-				hasChest: Boolean(srv.chestExpiresAt && srv.chestExpiresAt > now),
-				chestRemainingSec:
-					srv.chestExpiresAt && srv.chestExpiresAt > now
-						? Math.ceil((srv.chestExpiresAt - now) / 1000)
-						: 0,
+				hasChest: getChestRemainingSec(srv, now) > 0,
+				chestRemainingSec: getChestRemainingSec(srv, now),
 				islandSpawned: srv.islandSpawned,
 				players: srv.players,
 				maxPlayers: srv.maxPlayers,
