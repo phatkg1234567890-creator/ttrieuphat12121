@@ -34,6 +34,7 @@ const FULL_COOLDOWN_MS = 30 * 1000;      // Tạm bỏ qua server báo đầy tr
 const servers = new Map();
 let dbDirty = false;
 let apiAssignUnlocked = false;
+let hydraApiAssignUnlocked = false;
 
 function loadDb() {
 	try {
@@ -296,10 +297,24 @@ const server = http.createServer(async (req, res) => {
 		const hydraLeadSec = Number(url.searchParams.get("hydraLeadSec") || 300);
 		const minServers = Number(url.searchParams.get("minServers") || 0);
 		const resumeScanBelow = Number(url.searchParams.get("resumeScanBelow") || 0);
+		const hydraMinServers = Number(url.searchParams.get("hydraMinServers") || 0);
+		const hydraResumeBelow = Number(url.searchParams.get("hydraResumeBelow") || 0);
 		const currentJobId = String(url.searchParams.get("currentJobId") || "").trim();
 
+		let hydraTotal = 0;
+		for (const srv of servers.values()) {
+			if (srv.isHydra === true) hydraTotal++;
+		}
+
 		let apiUnlockedNow = true;
-		if (minServers > 0) {
+		if (mode === "HYDRA" && hydraMinServers > 0) {
+			if (!hydraApiAssignUnlocked && hydraTotal >= hydraMinServers) {
+				hydraApiAssignUnlocked = true;
+			} else if (hydraApiAssignUnlocked && hydraResumeBelow > 0 && hydraTotal < hydraResumeBelow) {
+				hydraApiAssignUnlocked = false;
+			}
+			apiUnlockedNow = hydraApiAssignUnlocked;
+		} else if (minServers > 0) {
 			if (!apiAssignUnlocked && servers.size >= minServers) {
 				apiAssignUnlocked = true;
 			} else if (apiAssignUnlocked && resumeScanBelow > 0 && servers.size < resumeScanBelow) {
@@ -362,8 +377,11 @@ const server = http.createServer(async (req, res) => {
 				assigned: false,
 				apiUnlocked: apiUnlockedNow,
 				totalServers: servers.size,
+				hydraTotal,
 				minServers,
 				resumeScanBelow,
+				hydraMinServers,
+				hydraResumeBelow,
 				reason: apiUnlockedNow ? "No server ready within leadSec" : "Collecting servers before API assign",
 			});
 		}
@@ -407,6 +425,7 @@ const server = http.createServer(async (req, res) => {
 			assigned: true,
 			apiUnlocked: apiUnlockedNow,
 			totalServers: servers.size,
+			hydraTotal,
 			candidatesCount: serverList.length,
 			servers: serverList,
 			jobId: picked.srv.jobId,
