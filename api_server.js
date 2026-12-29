@@ -254,13 +254,17 @@ const server = http.createServer(async (req, res) => {
 						existing.lootedBy = {};
 					}
 				}
+				const reporterName = String(body.reporter || "").trim();
+				const reporterAlreadyLooted = Boolean(
+					reporterName && existing.lootedBy && existing.lootedBy[reporterName] > now
+				);
 				if (bossJustDied) {
 					existing.chestExpiresAt = now + CHEST_DURATION_MS;
 				} else if (hasChest) {
 					if (!existing.chestExpiresAt || existing.chestExpiresAt <= now) {
 						existing.chestExpiresAt = now + FOUND_CHEST_DURATION_MS;
 					}
-				} else {
+				} else if (!reporterAlreadyLooted) {
 					existing.chestExpiresAt = 0;
 					existing.chestCount = 0;
 				}
@@ -475,10 +479,13 @@ const server = http.createServer(async (req, res) => {
 					srv.fullUntil = 0;
 				}
 				if (reason === "chest_empty") {
-					srv.chestExpiresAt = 0;
-					srv.chestCount = 0;
-					srv.bossAlive = false;
-					srv.deadCycleUntil = now + SPAWN_WINDOW_MS;
+					const alreadyLooted = Boolean(account && srv.lootedBy && srv.lootedBy[account] > now);
+					if (!alreadyLooted) {
+						srv.chestExpiresAt = 0;
+						srv.chestCount = 0;
+						srv.bossAlive = false;
+						srv.deadCycleUntil = now + SPAWN_WINDOW_MS;
+					}
 				}
 				if (reason === "full") {
 					srv.fullUntil = now + FULL_COOLDOWN_MS;
