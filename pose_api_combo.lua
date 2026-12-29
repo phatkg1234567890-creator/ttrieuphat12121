@@ -69,7 +69,7 @@ local visitedScanJobs = {}
 
 local function loadVisitedScanJobs()
 	local now = os.time()
-	visitedScanJobs[CURRENT_JOB_ID] = now + 300
+	visitedScanJobs[CURRENT_JOB_ID] = now + 600
 	if type(isfile) ~= "function" or type(readfile) ~= "function" then return end
 	local ok, raw = pcall(function()
 		return isfile(VISITED_JOBS_FILE) and readfile(VISITED_JOBS_FILE) or nil
@@ -1089,7 +1089,7 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag)
 	isTeleporting = true
 	teleportStartedAt = os.clock()
 	lastTeleportJobId = jobId
-	visitedScanJobs[jobId] = os.time() + 300
+	visitedScanJobs[jobId] = os.time() + 600
 	saveVisitedScanJobs()
 	saveNextServerSource(jobId, sourceTag or "HOP")
 
@@ -1324,7 +1324,7 @@ local function hopFromCandidates(candidateServers, labelPrefix, sourceTag)
 		if jid and jid ~= "" and jid ~= CURRENT_JOB_ID and srv.players < srv.maxPlayers then
 			local exp = visitedScanJobs[jid]
 			if not exp or exp <= now then
-				visitedScanJobs[jid] = now + 300
+				visitedScanJobs[jid] = now + 600
 				saveVisitedScanJobs()
 				teleportToJob(srv.placeId, jid, string.format("%s #%s (%d/%d)", labelPrefix, string.sub(jid, 1, 6), srv.players, srv.maxPlayers), sourceTag)
 				return true
@@ -1335,7 +1335,7 @@ local function hopFromCandidates(candidateServers, labelPrefix, sourceTag)
 	for _, srv in ipairs(candidateServers) do
 		local jid = srv.jobId
 		if jid and jid ~= "" and jid ~= CURRENT_JOB_ID and srv.players < srv.maxPlayers then
-			visitedScanJobs[jid] = now + 300
+			visitedScanJobs[jid] = now + 600
 			saveVisitedScanJobs()
 			teleportToJob(srv.placeId, jid, string.format("%s #%s (%d/%d)", labelPrefix, string.sub(jid, 1, 6), srv.players, srv.maxPlayers), sourceTag)
 			return true
