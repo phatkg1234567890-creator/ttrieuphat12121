@@ -11,6 +11,7 @@ local UserInputService = game:GetService("UserInputService")
 local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 
@@ -517,18 +518,9 @@ local function doNormalAttack(tool)
 	if tool then
 		pcall(function() tool:Activate() end)
 	end
-	if type(mouse1click) == "function" then
-		pcall(mouse1click)
-	end
-	task.spawn(function()
-		pcall(function()
-			local cam = workspace.CurrentCamera
-			local cx = cam and (cam.ViewportSize.X * 0.5) or 0
-			local cy = cam and (cam.ViewportSize.Y * 0.5) or 0
-			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
-			task.wait(0.02)
-			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
-		end)
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton1(Vector2.new())
 	end)
 end
 
