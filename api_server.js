@@ -329,12 +329,12 @@ const server = http.createServer(async (req, res) => {
 			});
 		}
 
-		// Ưu tiên: Server còn trống trước -> Trong 4p sau khi boss chết (rương) => Boss đang sống => Chờ boss (Hydra trước, đã ra lâu nhất trước)
+		// Ưu tiên: Server còn trống trước -> Toàn bộ nhóm Hydra (Rương Hydra => Boss Hydra sống => Chờ Hydra) -> Nhóm Sea King (Rương SK => Boss SK sống => Chờ SK)
 		candidates.sort((a, b) => {
 			if (a.isLikelyFull !== b.isLikelyFull) return a.isLikelyFull ? 1 : -1;
+			if (Boolean(a.srv.isHydra) !== Boolean(b.srv.isHydra)) return a.srv.isHydra ? -1 : 1;
 			if (a.chestActive !== b.chestActive) return a.chestActive ? -1 : 1;
 			if (a.srv.bossAlive !== b.srv.bossAlive) return a.srv.bossAlive ? -1 : 1;
-			if (Boolean(a.srv.isHydra) !== Boolean(b.srv.isHydra)) return a.srv.isHydra ? -1 : 1;
 			if (a.spawnAt !== b.spawnAt) return a.spawnAt - b.spawnAt;
 			return a.assignedCount - b.assignedCount;
 		});
