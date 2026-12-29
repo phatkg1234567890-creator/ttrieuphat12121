@@ -28,10 +28,10 @@ local CONFIG = {
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
 	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
-	MinServersForApi = 0,                 -- 0 = không giới hạn cho SK/BOTH, có server hợp lệ trên API là vào ngay
-	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100 cho SK/BOTH
-	HydraMinServersForApi = 60,            -- 0 = không khóa cứng 50 server, có Rương/Boss sống/Boss sắp ra là vào ngay
-	HydraResumeScanBelow = 10,             -- 0 = hết kèo Hydra hợp lệ trên API là tự đi hop quét tiếp
+	MinServersForApi = 60,                -- Đạt >= 60 server mới mở khóa đi API
+	ResumeScanBelowServers = 10,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
+	HydraMinServersForApi = 60,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
+	HydraResumeScanBelow = 10,            -- Riêng Hydra: tụt dưới 10 server Hydra thì quay lại hop quét tiếp
 	ReportInterval = 3,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
 	AssignCheckInterval = 0.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script

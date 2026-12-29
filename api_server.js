@@ -353,10 +353,8 @@ const server = http.createServer(async (req, res) => {
 
 			if (!srv.bossAlive && !chestActive && !upcomingReady) continue;
 
-			// Khi chưa mở khóa ngưỡng gom, vẫn ưu tiên gán ngay nếu là Hydra (Rương / Boss sống / Boss sắp ra) còn trống chỗ
-			if (!apiUnlockedNow) {
-				if (!(srv.isHydra === true && !isLikelyFull)) continue;
-			}
+			// Khi chưa gom đủ ngưỡng (apiUnlockedNow == false), không gán bất kỳ server nào (kể cả server có rương)
+			if (!apiUnlockedNow) continue;
 
 			const assignedCount = Object.keys(srv.assignments || {}).length;
 
