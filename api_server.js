@@ -25,7 +25,7 @@ const SERVER_EXPIRE_MS = 60 * 60 * 1000; // Xóa server nếu quá 60 phút khô
 const STALE_ZERO_EXPIRE_MS = 6 * 60 * 1000; // Tự xóa server đã về 0s quá 6 phút (qua lượt boss + 5p rương)
 const SPAWN_WINDOW_MS = 5 * 60 * 1000;      // Trong vòng 5 phút sau giờ boss ra vẫn cho phép TP vào bình thường
 const ASSIGN_TTL_MS = 90 * 1000;        // Thời gian giữ slot gán cho 1 account (90s)
-const CHEST_DURATION_MS = 4 * 60 * 1000; // Sau khi boss chết, ưu tiên nhặt rương trong 4 phút
+const CHEST_DURATION_MS = 5 * 60 * 1000; // Khi phát hiện có rương, ưu tiên nhặt rương trong 5 phút
 const FOUND_CHEST_DURATION_MS = 90 * 1000; // Rương tình cờ quét thấy: chỉ ước lượng còn 90s
 const MIN_CHEST_ASSIGN_SEC = 20;         // Chỉ gán server rương nếu còn >= 20s để kịp vào nhặt
 const FULL_COOLDOWN_MS = 30 * 1000;      // Tạm bỏ qua server báo đầy trong 30s
@@ -258,18 +258,14 @@ const server = http.createServer(async (req, res) => {
 				const reporterAlreadyLooted = Boolean(
 					reporterName && existing.lootedBy && existing.lootedBy[reporterName] > now
 				);
-				if (bossJustDied) {
-					existing.chestExpiresAt = now + CHEST_DURATION_MS;
-				} else if (hasChest) {
+				if (hasChest) {
 					if (!existing.chestExpiresAt || existing.chestExpiresAt <= now) {
-						existing.chestExpiresAt = now + FOUND_CHEST_DURATION_MS;
+						existing.chestExpiresAt = now + CHEST_DURATION_MS;
 					}
+					existing.chestCount = Math.max(1, chestCount);
 				} else if (!reporterAlreadyLooted) {
 					existing.chestExpiresAt = 0;
 					existing.chestCount = 0;
-				}
-				if (hasChest) {
-					existing.chestCount = Math.max(1, chestCount);
 				}
 			}
 
@@ -400,6 +396,7 @@ const server = http.createServer(async (req, res) => {
 				if (a.assignedCount !== b.assignedCount) return a.assignedCount - b.assignedCount;
 				return a.chestRemainingSec - b.chestRemainingSec;
 			}
+			if (Boolean(a.srv.islandSpawned) !== Boolean(b.srv.islandSpawned)) return a.srv.islandSpawned ? -1 : 1;
 			if (a.srv.bossAlive !== b.srv.bossAlive) return a.srv.bossAlive ? -1 : 1;
 			if (a.spawnAt !== b.spawnAt) return a.spawnAt - b.spawnAt;
 			return a.assignedCount - b.assignedCount;
@@ -460,12 +457,13 @@ const server = http.createServer(async (req, res) => {
 				if (account && srv.assignments) {
 					delete srv.assignments[account];
 				}
-				if (reason === "boss_dead" || reason === "chest_looted") {
-					if (srv.bossAlive) {
-						srv.bossAlive = false;
-						if (!srv.chestExpiresAt || srv.chestExpiresAt <= now) {
-							srv.chestExpiresAt = now + CHEST_DURATION_MS;
-						}
+				if (reason === "boss_dead") {
+					srv.bossAlive = false;
+				}
+				if (reason === "chest_looted") {
+					srv.bossAlive = false;
+					if (!srv.chestExpiresAt || srv.chestExpiresAt <= now) {
+						srv.chestExpiresAt = now + CHEST_DURATION_MS;
 					}
 					if (account) {
 						if (!srv.lootedBy) srv.lootedBy = {};

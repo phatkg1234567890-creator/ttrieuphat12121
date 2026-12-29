@@ -26,11 +26,11 @@ local CONFIG = {
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
-	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
+	HydraLeadSeconds = 180,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 0,                 -- 0 = không giới hạn cho SK/BOTH, có server hợp lệ trên API là vào ngay
 	ResumeScanBelowServers = 0,           -- 0 = tắt khóa 150/100 cho SK/BOTH
-	HydraMinServersForApi = 50,            -- 0 = không khóa cứng 50 server, có Rương/Boss sống/Boss sắp ra là vào ngay
-	HydraResumeScanBelow = 10,             -- 0 = hết kèo Hydra hợp lệ trên API là tự đi hop quét tiếp
+	HydraMinServersForApi = 0,            -- 0 = không khóa cứng 50 server, có Rương/Boss sống/Boss sắp ra là vào ngay
+	HydraResumeScanBelow = 0,             -- 0 = hết kèo Hydra hợp lệ trên API là tự đi hop quét tiếp
 	ReportInterval = 3,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
 	AssignCheckInterval = 0.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
@@ -1336,8 +1336,8 @@ local HYDRA_UPTIME_WINDOWS = {
 	{ min = 158820, max = 159360 }, -- H10: 44:07 - 44:16
 	{ min = 174720, max = 175260 }, -- H11: 48:32 - 48:41
 }
-local HYDRA_PRE_SCAN_MIN_SEC = 180  -- Cách mốc tối thiểu 2 phút
-local HYDRA_PRE_SCAN_MAX_SEC = 3300 -- Quét trước mốc Hydra trong khoảng 2 - 45 phút
+local HYDRA_PRE_SCAN_MIN_SEC = 120  -- Cách mốc tối thiểu 2 phút
+local HYDRA_PRE_SCAN_MAX_SEC = 2700 -- Quét trước mốc Hydra trong khoảng 2 - 45 phút
 
 local function getHydraPreScanDistance(createdAt, nowUnix)
 	if type(createdAt) ~= "number" or createdAt <= 0 then return nil end
@@ -1626,9 +1626,15 @@ task.spawn(function()
 						refreshUI()
 					else
 						if not zeroPoseSince then zeroPoseSince = os.clock() end
-						if (os.clock() - zeroPoseSince) < ZERO_POSE_GRACE_SEC then
+						local islandUp = isIslandSpawned()
+						local waitCap = islandUp and math.max(ZERO_POSE_GRACE_SEC, 25) or ZERO_POSE_GRACE_SEC
+						if (os.clock() - zeroPoseSince) < waitCap then
 							shouldHoldSoon = true
-							uiState.holdLine = string.format("⏳ Đợi boss ra (%ds)...", math.ceil(ZERO_POSE_GRACE_SEC - (os.clock() - zeroPoseSince)))
+							if islandUp then
+								uiState.holdLine = string.format("🏝️ Đảo đã nổi -> Đợi boss ra (%ds)...", math.ceil(waitCap - (os.clock() - zeroPoseSince)))
+							else
+								uiState.holdLine = string.format("⏳ Đợi boss ra (%ds)...", math.ceil(waitCap - (os.clock() - zeroPoseSince)))
+							end
 							refreshUI()
 						end
 					end
