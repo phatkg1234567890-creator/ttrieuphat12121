@@ -36,9 +36,10 @@ local CONFIG = {
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
 	AutoEnterGame = true,
 	AutoAttackBoss = true,
+	AutoNormalAttack = true,              -- Tự động đánh thường (M1 / Activate) liên tục khi đánh boss
 	AutoCollectChest = true,
-	SkillEnabled = { Z = true, X = true, C = true, V = true, E = true },
-	PostBossLootDelay = 15,               -- Quét/nhặt rương 15s rồi tự hop server tiếp theo
+	SkillEnabled = { Z = true, X = true, C = true, V = false, E = true },
+	PostBossLootDelay = 11,               -- Quét/nhặt rương 15s rồi tự hop server tiếp theo
 	ToggleKey = Enum.KeyCode.RightShift,
 }
 
@@ -516,13 +517,18 @@ local function doNormalAttack(tool)
 	if tool then
 		pcall(function() tool:Activate() end)
 	end
-	pcall(function()
-		local cam = workspace.CurrentCamera
-		local cx = cam and (cam.ViewportSize.X * 0.5) or 0
-		local cy = cam and (cam.ViewportSize.Y * 0.5) or 0
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
-		task.wait(0.02)
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+	if type(mouse1click) == "function" then
+		pcall(mouse1click)
+	end
+	task.spawn(function()
+		pcall(function()
+			local cam = workspace.CurrentCamera
+			local cx = cam and (cam.ViewportSize.X * 0.5) or 0
+			local cy = cam and (cam.ViewportSize.Y * 0.5) or 0
+			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+			task.wait(0.02)
+			VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+		end)
 	end)
 end
 
@@ -1720,8 +1726,10 @@ task.spawn(function()
 					hrp.CFrame = CFrame.lookAt(hoverPos, bossPart.Position)
 					hrp.AssemblyLinearVelocity = Vector3.zero
 
-					if bestTool and bestTool.Parent == char then
-						doNormalAttack(bestTool)
+					local activeTool = (bestTool and bestTool.Parent == char and bestTool)
+						or char:FindFirstChildOfClass("Tool")
+					if CONFIG.AutoNormalAttack ~= false then
+						doNormalAttack(activeTool)
 					end
 					if os.clock() - lastSkillTime >= 0.15 then
 						lastSkillTime = os.clock()
