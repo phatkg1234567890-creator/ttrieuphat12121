@@ -1363,9 +1363,6 @@ local function hopRandomToScanPose()
 		end
 		if #hydraHits > 0 then
 			shuffleCandidates(hydraHits)
-			table.sort(hydraHits, function(a, b)
-				return (a._hydraDist or 9999) < (b._hydraDist or 9999)
-			end)
 			if hopFromCandidates(hydraHits, "🐉 Quét mốc Hydra -> SV", "HOP") then
 				return
 			end
