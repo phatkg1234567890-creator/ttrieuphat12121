@@ -577,7 +577,7 @@ MainFrame.Position = UDim2.new(0.5, -195, 0.15, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(13, 15, 20)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
-MainFrame.Draggable = true
+MainFrame.Draggable = false
 MainFrame.Parent = ScreenGui
 
 local MainStroke = Instance.new("UIStroke")
@@ -597,7 +597,49 @@ Header.Font = Enum.Font.Code
 Header.Text = "▪ • ▪   PIXEL HUB   ▪ • ▪"
 Header.TextColor3 = Color3.fromRGB(246, 196, 69)
 Header.TextSize = 15
+Header.Active = true
 Header.Parent = MainFrame
+
+do
+	local dragging = false
+	local dragInput = nil
+	local dragStart = nil
+	local startPos = nil
+
+	Header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = MainFrame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	Header.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput then
+			if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) and input.UserInputType == Enum.UserInputType.MouseMovement then
+				dragging = false
+				return
+			end
+			local delta = input.Position - dragStart
+			MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end)
+
+	UserInputService.WindowFocusReleased:Connect(function()
+		dragging = false
+	end)
+end
 
 local TopRow = Instance.new("Frame")
 TopRow.Size = UDim2.new(1, -20, 0, 24)
