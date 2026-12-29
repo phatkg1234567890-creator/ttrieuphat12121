@@ -259,6 +259,7 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, 200, {
 				ok: true,
 				jobId,
+				totalServers: servers.size,
 				remainingSec: getRemainingSec(existing, now),
 				bossType: existing.bossType,
 			});
@@ -273,7 +274,18 @@ const server = http.createServer(async (req, res) => {
 		const mode = String(url.searchParams.get("mode") || "BOTH").toUpperCase();
 		const leadSec = Number(url.searchParams.get("leadSec") || 120);
 		const hydraLeadSec = Number(url.searchParams.get("hydraLeadSec") || 300);
+		const minServers = Number(url.searchParams.get("minServers") || 0);
 		const currentJobId = String(url.searchParams.get("currentJobId") || "").trim();
+
+		if (minServers > 0 && servers.size < minServers) {
+			return sendJson(res, 200, {
+				ok: true,
+				assigned: false,
+				totalServers: servers.size,
+				minServers,
+				reason: "Collecting servers before API assign",
+			});
+		}
 
 		const candidates = [];
 
@@ -361,6 +373,7 @@ const server = http.createServer(async (req, res) => {
 		return sendJson(res, 200, {
 			ok: true,
 			assigned: true,
+			totalServers: servers.size,
 			candidatesCount: serverList.length,
 			servers: serverList,
 			jobId: picked.srv.jobId,
