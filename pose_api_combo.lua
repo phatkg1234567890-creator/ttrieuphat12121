@@ -33,7 +33,7 @@ local CONFIG = {
 	HydraMinServersForApi = 40,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
 	HydraResumeScanBelow = 5,            -- Riêng Hydra: tụt dưới 10 server Hydra thì quay lại hop quét tiếp
 	ReportInterval = 10,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
-	AssignCheckInterval = 0.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
+	AssignCheckInterval = 1,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
 	AutoEnterGame = true,
 	AutoAttackBoss = true,
