@@ -23,7 +23,7 @@ end
 
 -- ===================== CẤU HÌNH =====================
 local CONFIG = {
-	ApiBaseUrl = "https://acute-bald-cache-upgrading.trycloudflare.com", -- URL Cloudflare Worker
+	ApiBaseUrl = "https://api.ttrieuphat201008.dpdns.org", -- URL API cố định qua Cloudflare Named Tunnel
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "HYDRA",                   -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
