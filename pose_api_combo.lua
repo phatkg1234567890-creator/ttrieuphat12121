@@ -23,15 +23,15 @@ end
 
 -- ===================== CẤU HÌNH =====================
 local CONFIG = {
-	ApiBaseUrl = "https://std-publisher-organization-native.trycloudflare.com", -- URL Cloudflare Worker
+	ApiBaseUrl = "https://acute-bald-cache-upgrading.trycloudflare.com", -- URL Cloudflare Worker
 	ApiKey = "",                          -- Điền nếu api_server.js có đặt API_KEY
 	BossMode = "BOTH",                    -- "SEAKING", "HYDRA", hoặc "BOTH"
 	LeadSeconds = 120,                    -- Sea King: giữ server / đợi tối đa 2 phút (120 giây)
 	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 60,                -- Đạt >= 60 server mới mở khóa đi API
-	ResumeScanBelowServers = 5,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
-	HydraMinServersForApi = 35,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
-	HydraResumeScanBelow = 5,            -- Riêng Hydra: tụt dưới 10 server Hydra thì quay lại hop quét tiếp
+	ResumeScanBelowServers = 10,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
+	HydraMinServersForApi = 50,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
+	HydraResumeScanBelow = 10,            -- Riêng Hydra: tụt dưới 10 server Hydra thì quay lại hop quét tiếp
 	ReportInterval = 3,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
 	AssignCheckInterval = 0.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
@@ -1366,8 +1366,8 @@ local HYDRA_UPTIME_WINDOWS = {
 	{ min = 158820, max = 159360 }, -- H10: 44:07 - 44:16
 	{ min = 174720, max = 175260 }, -- H11: 48:32 - 48:41
 }
-local HYDRA_PRE_SCAN_MIN_SEC = 300  -- Cách mốc tối thiểu 2 phút
-local HYDRA_PRE_SCAN_MAX_SEC = 3000 -- Quét trước mốc Hydra trong khoảng 2 - 45 phút
+local HYDRA_PRE_SCAN_MIN_SEC = 180  -- Cách mốc tối thiểu 2 phút
+local HYDRA_PRE_SCAN_MAX_SEC = 3300 -- Quét trước mốc Hydra trong khoảng 2 - 45 phút
 
 local function getHydraPreScanDistance(createdAt, nowUnix)
 	if type(createdAt) ~= "number" or createdAt <= 0 then return nil end
