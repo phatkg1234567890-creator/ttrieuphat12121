@@ -30,10 +30,10 @@ local CONFIG = {
 	HydraLeadSeconds = 300,               -- Hydra: giữ server / đợi tối đa 5 phút (300 giây)
 	MinServersForApi = 60,                -- Đạt >= 60 server mới mở khóa đi API
 	ResumeScanBelowServers = 10,          -- Tụt dưới 10 server thì khóa lại và quay về hop quét tiếp
-	HydraMinServersForApi = 35,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
+	HydraMinServersForApi = 40,           -- Riêng Hydra: đạt >= 60 server Hydra mới mở khóa đi API
 	HydraResumeScanBelow = 5,            -- Riêng Hydra: tụt dưới 10 server Hydra thì quay lại hop quét tiếp
 	ReportInterval = 3,                  -- Gửi lại mỗi 45s khi đứng chờ (API tự đếm ngược rồi, giảm ghi KV)
-	AssignCheckInterval = 1,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
+	AssignCheckInterval = 0.5,            -- Hỏi API gán server mỗi 1.5s để TP ngay khi có server hợp lệ
 	AutoHop = true,                       -- Tự động bật Auto Hop khi chạy script
 	AutoEnterGame = true,
 	AutoAttackBoss = true,
@@ -1398,24 +1398,33 @@ local function getHydraWindowCandidates(candidates)
 end
 
 local cachedKnownApiJobs = {}
+local cachedKnownHydraMinutes = {}
 local lastKnownApiFetchClock = 0
 
-local function fetchKnownApiJobs()
+local function fetchKnownApiState()
 	if (os.clock() - lastKnownApiFetchClock) < 8 then
-		return cachedKnownApiJobs
+		return cachedKnownApiJobs, cachedKnownHydraMinutes
 	end
 	local res = apiRequest("GET", "/api/servers", nil)
 	if res and res.ok and type(res.servers) == "table" then
+		local nowUnix = os.time()
 		local map = {}
+		local minuteMap = {}
 		for _, srv in ipairs(res.servers) do
 			if type(srv) == "table" and srv.jobId and srv.jobId ~= "" then
 				map[tostring(srv.jobId)] = true
+				local rem = tonumber(srv.remainingSec)
+				if srv.bossType == "HYDRA" and rem and rem >= 0 then
+					local minBucket = math.floor((nowUnix + rem) / 60)
+					minuteMap[minBucket] = true
+				end
 			end
 		end
 		cachedKnownApiJobs = map
+		cachedKnownHydraMinutes = minuteMap
 		lastKnownApiFetchClock = os.clock()
 	end
-	return cachedKnownApiJobs
+	return cachedKnownApiJobs, cachedKnownHydraMinutes
 end
 
 local function filterOutKnownApiJobs(list, knownJobs)
@@ -1430,18 +1439,38 @@ local function filterOutKnownApiJobs(list, knownJobs)
 	return fresh
 end
 
+local function filterHydraGapMinutes(list, knownMinutes)
+	if type(knownMinutes) ~= "table" then return list end
+	local nowUnix = os.time()
+	local gapHits = {}
+	for _, srv in ipairs(list) do
+		local dist = tonumber(srv and srv._hydraDist)
+		if dist ~= nil then
+			local minBucket = math.floor((nowUnix + dist) / 60)
+			if not knownMinutes[minBucket] then
+				table.insert(gapHits, srv)
+			end
+		end
+	end
+	return gapHits
+end
+
 local function hopRandomToScanPose()
 	local candidates = fetchCandidateServers(false)
-	local knownJobs = fetchKnownApiJobs()
+	local knownJobs, knownHydraMinutes = fetchKnownApiState()
 
-	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server cách 2-45p trước 11 mốc Hydra (ưu tiên né server đã có trên API)
+	-- Nếu đang chế độ HYDRA: CHỈ hop vào các server cách 2-45p trước 11 mốc Hydra
+	-- Ưu tiên 1: server chưa có trên API và nằm ở phút đang trống (né trùng phút)
+	-- Ưu tiên 2: server chưa có trên API
+	-- Ưu tiên 3: các server còn lại trong khung Hydra
 	if CONFIG.BossMode == "HYDRA" then
 		local hydraHits = getHydraWindowCandidates(candidates)
 		if #hydraHits > 0 then
 			local freshHits = filterOutKnownApiJobs(hydraHits, knownJobs)
-			local pool = (#freshHits > 0) and freshHits or hydraHits
+			local gapHits = (#freshHits > 0) and filterHydraGapMinutes(freshHits, knownHydraMinutes) or {}
+			local pool = (#gapHits > 0 and gapHits) or (#freshHits > 0 and freshHits) or hydraHits
 			shuffleCandidates(pool)
-			if hopFromCandidates(pool, "🐉 Quét mốc Hydra -> SV", "HOP") then
+			if hopFromCandidates(pool, (#gapHits > 0) and "🐉 Lấp phút trống Hydra -> SV" or "🐉 Quét mốc Hydra -> SV", "HOP") then
 				return
 			end
 		end
