@@ -41,7 +41,7 @@ local CONFIG = {
 	AutoCollectChest = true,
 	SkillEnabled = { Z = true, X = true, C = true, V = false, E = true },
 	PostBossLootDelay = 11,               -- Quét/nhặt rương 15s rồi tự hop server tiếp theo
-	HandoffWaitSeconds = 45,              -- Chờ tối đa 45s sau khi nhặt rương để nhường slot ngay khi có acc khác sẵn sàng vào
+	HandoffWaitSeconds = 30,              -- Chờ tối đa 30s sau khi nhặt rương để nhường slot ngay khi có acc khác sẵn sàng vào
 	WebhookUrl = "https://discord.com/api/webhooks/1588569175893213226/f5kKIQocMihL7vBOcLHHGkV-MEo8vjj9T44wkX75XA48LvsyPzGg2dW6c5S0TpVNmG0R",                      -- Dán link Discord Webhook để báo khi nhặt được SK Fin hoặc Hydra Tail
 	ToggleKey = Enum.KeyCode.RightShift,
 }
@@ -1557,7 +1557,7 @@ local function refreshUI()
 	accLbl.Text = string.format("%s • [%s]", ACCOUNT_NAME, role)
 	if role == "RẢNH" or role == "RẢNH (TP)" then
 		accLbl.TextColor3 = Color3.fromRGB(74, 222, 128)
-	elseif role == "CHỜ NHƯỜNG" then
+	elseif role == "CHỜ NHƯỜNG" or role == "SẴN SÀNG NHẬN" then
 		accLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
 	elseif role == "ĐÁNH BOSS" or role == "NHẶT RƯƠNG" then
 		accLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
@@ -1813,17 +1813,33 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag, hasHandoffHo
 	refreshUI()
 
 	local isHopIdleTp = (sourceTag ~= "API")
-	-- Xác nhận 2 bước: chỉ kích hoạt Acc 1 rời chỗ ngay lúc Acc 2 thực sự chuẩn bị Teleport
+	-- Xác nhận 2 chiều: Acc 2 báo sẵn sàng nhận -> đợi Acc 1 vừa rời SV -> Acc 2 bay vào ngay
 	if hasHandoffHolder then
-		uiState.accRole = "ĐANG TP"
-		uiState.holdLine = "🤝 Đang gọi acc giữ chỗ rời SV..."
+		uiState.accRole = "SẴN SÀNG NHẬN"
+		uiState.holdLine = "🤝 Sẵn sàng -> Đợi Acc 1 rời SV..."
 		refreshUI()
 		apiRequest("POST", "/api/release", {
 			jobId = jobId,
 			account = ACCOUNT_NAME,
 			reason = "claiming_handoff",
 		})
-		task.wait(1.8)
+		local waitCheckStart = os.clock()
+		while not isDestroyed and isRunning and (os.clock() - waitCheckStart) < 4 do
+			local chkOk, chkRes = apiRequest("GET", string.format(
+				"/api/handoff-check?jobId=%s&account=%s",
+				HttpService:UrlEncode(jobId),
+				HttpService:UrlEncode(ACCOUNT_NAME)
+			), nil)
+			if chkOk and type(chkRes) == "table" and chkRes.holderLeft == true then
+				uiState.holdLine = "🚀 Acc 1 đã rời SV -> Đang bay vào!"
+				refreshUI()
+				task.wait(0.5)
+				break
+			end
+			task.wait(0.4)
+		end
+		uiState.accRole = "ĐANG TP"
+		refreshUI()
 	else
 		uiState.accRole = isHopIdleTp and "RẢNH (TP)" or "ĐANG TP"
 		refreshUI()
@@ -1953,13 +1969,13 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
 				account = ACCOUNT_NAME,
 				reason = reason,
 			})
+			uiState.accRole = "RẢNH"
 			if reason == "full" and ok and type(res) == "table" and res.hasHandoffHolder then
 				pcall(function() game:GetService("GuiService"):ClearError() end)
 				failedApiJobs[failedJob] = os.clock() + 1.5
-				uiState.accRole = "RẢNH"
 				uiState.holdLine = "🤝 Đợi acc giữ chỗ rời SV rồi vào lại..."
-				refreshUI()
 			end
+			refreshUI()
 		end)
 	end
 	-- Nghỉ 0.8s trước khi thử server tiếp theo để tránh Roblox chặn spam Teleport
@@ -2393,7 +2409,7 @@ local function waitForChestHandoffAndLeave(releaseReason)
 				break
 			end
 		end
-		task.wait(1)
+		task.wait(0.5)
 	end
 	if not isDestroyed and isRunning and not isTeleporting then
 		hopToLeastPopulatedServer()
