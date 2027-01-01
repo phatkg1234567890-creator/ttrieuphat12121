@@ -1555,7 +1555,7 @@ local function refreshUI()
 	local role = tostring(uiState.accRole or (isRunning and "RẢNH" or "TẠM DỪNG"))
 	if not isRunning then role = "TẠM DỪNG" end
 	accLbl.Text = string.format("%s • [%s]", ACCOUNT_NAME, role)
-	if role == "RẢNH" then
+	if role == "RẢNH" or role == "RẢNH (TP)" then
 		accLbl.TextColor3 = Color3.fromRGB(74, 222, 128)
 	elseif role == "CHỜ NHƯỜNG" then
 		accLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
@@ -1812,6 +1812,7 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag, hasHandoffHo
 	uiState.holdLine = reasonText or ("Đang vào SV #" .. string.sub(jobId, 1, 6))
 	refreshUI()
 
+	local isHopIdleTp = (sourceTag ~= "API")
 	-- Xác nhận 2 bước: chỉ kích hoạt Acc 1 rời chỗ ngay lúc Acc 2 thực sự chuẩn bị Teleport
 	if hasHandoffHolder then
 		uiState.accRole = "ĐANG TP"
@@ -1824,7 +1825,8 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag, hasHandoffHo
 		})
 		task.wait(1.8)
 	else
-		uiState.accRole = "ĐANG TP"
+		uiState.accRole = isHopIdleTp and "RẢNH (TP)" or "ĐANG TP"
+		refreshUI()
 	end
 
 	-- Báo API trừ bớt 1 người khi acc rời server hiện tại để tránh kẹt 12/12
@@ -1834,6 +1836,7 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag, hasHandoffHo
 				jobId = CURRENT_JOB_ID,
 				account = ACCOUNT_NAME,
 				reason = "leaving",
+				keepIdle = isHopIdleTp,
 			})
 		end)
 	end
