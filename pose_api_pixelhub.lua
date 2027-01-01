@@ -1557,7 +1557,7 @@ local function refreshUI()
 	accLbl.Text = string.format("%s • [%s]", ACCOUNT_NAME, role)
 	if role == "RẢNH" or role == "RẢNH (TP)" then
 		accLbl.TextColor3 = Color3.fromRGB(74, 222, 128)
-	elseif role == "CHỜ NHƯỜNG" or role == "SẴN SÀNG NHẬN" then
+	elseif role == "CHỜ NHƯỜNG" or role == "SẴN SÀNG NHẬN" or role == "CHỜ NHẬN" then
 		accLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
 	elseif role == "ĐÁNH BOSS" or role == "NHẶT RƯƠNG" then
 		accLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
@@ -2358,17 +2358,18 @@ local function hopToLeastPopulatedServer()
 	teleportToAssignedServer(apiRes)
 end
 
--- ===================== CHỜ NHƯỜNG SLOT RƯƠNG (45s) =====================
+-- ===================== CHỜ NHƯỜNG SLOT RƯƠNG (30s) =====================
 local function waitForChestHandoffAndLeave(releaseReason)
 	local relOk, relRes = apiRequest("POST", "/api/release", {
 		jobId = CURRENT_JOB_ID,
 		account = ACCOUNT_NAME,
 		reason = releaseReason or "chest_looted",
 	})
-	if (CONFIG.HandoffWaitSeconds or 0) <= 0 or not (relOk and type(relRes) == "table" and relRes.shouldWaitHandoff == true) then
+	if (CONFIG.HandoffWaitSeconds or 0) <= 0 then
 		hopToLeastPopulatedServer()
 		return
 	end
+	local hasIdleNow = (relOk and type(relRes) == "table" and relRes.shouldWaitHandoff == true)
 	local waitStart = os.clock()
 	while not isDestroyed and isRunning and not isTeleporting do
 		local elapsed = os.clock() - waitStart
@@ -2377,7 +2378,11 @@ local function waitForChestHandoffAndLeave(releaseReason)
 		end
 		local remain = math.max(1, math.ceil(CONFIG.HandoffWaitSeconds - elapsed))
 		uiState.accRole = "CHỜ NHƯỜNG"
-		uiState.holdLine = string.format("🤝 Có acc rảnh -> Chờ nhường slot (%ds)...", remain)
+		if hasIdleNow then
+			uiState.holdLine = string.format("🤝 Có acc rảnh -> Chờ nhường slot (%ds)...", remain)
+		else
+			uiState.holdLine = string.format("🤝 Chờ acc rảnh nhường slot (%ds)...", remain)
+		end
 		refreshUI()
 
 		local poseText, poseSec, isHydra = getPoseSeaInfo()
@@ -2403,10 +2408,8 @@ local function waitForChestHandoffAndLeave(releaseReason)
 				uiState.holdLine = string.format("🚀 Nhường slot cho %s -> Rời SV!", targetAcc)
 				refreshUI()
 				break
-			elseif res.hasIdleAccount == false then
-				uiState.holdLine = "🔎 Không còn acc rảnh -> Rời SV!"
-				refreshUI()
-				break
+			elseif res.hasIdleAccount == true then
+				hasIdleNow = true
 			end
 		end
 		task.wait(0.5)
@@ -2424,6 +2427,12 @@ local function findNextServerAndHop(statusMsg)
 
 	local res = tryAssignFromApi()
 	if teleportToAssignedServer(res) then
+		return
+	end
+	if res and res.waitForHandoff == true then
+		uiState.accRole = "CHỜ NHẬN"
+		uiState.holdLine = string.format("🤝 Ghép cặp 1-1 [%s] #%s -> Đợi Acc 1...", tostring(res.waitBossType or "HD"), string.sub(tostring(res.waitJobId or ""), 1, 6))
+		refreshUI()
 		return
 	end
 	if res and res.apiUnlocked == false then
