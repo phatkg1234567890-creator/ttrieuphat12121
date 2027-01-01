@@ -2278,6 +2278,7 @@ end
 
 local initialReportDone = false
 local serverEnteredAt = os.clock()
+local inGameEnteredAt = nil
 local API_LOAD_GRACE_SEC = 12 -- Khi vừa vào server [API], chờ tối đa 12s để map/boss/rương load xong
 
 local function isPlayerInGame()
@@ -2422,10 +2423,14 @@ task.spawn(function()
 					zeroPoseSince = nil
 				end
 
-				-- Nếu vừa vào server từ [API], giữ tối thiểu 12s để map/boss/rương kịp load trước khi kết luận không có boss
+				-- Nếu vừa vào server từ [API], giữ tối thiểu 12s để map/boss/rương kịp load; nếu đã vào map & đọc được Pose > 0 sau 4.5s thì thoát sớm
 				if not shouldHoldSoon and not chestLootDone and uiState.serverSource == "API" then
+					if isPlayerInGame() and not inGameEnteredAt then
+						inGameEnteredAt = os.clock()
+					end
 					local sinceJoin = os.clock() - serverEnteredAt
-					if sinceJoin < API_LOAD_GRACE_SEC then
+					local earlyReadyOut = (inGameEnteredAt ~= nil) and ((os.clock() - inGameEnteredAt) >= 4.5) and (poseSec ~= nil and poseSec > 0)
+					if sinceJoin < API_LOAD_GRACE_SEC and not earlyReadyOut then
 						shouldHoldSoon = true
 						uiState.holdLine = string.format("⏳ Đang load server API (%ds)...", math.ceil(API_LOAD_GRACE_SEC - sinceJoin))
 						refreshUI()
