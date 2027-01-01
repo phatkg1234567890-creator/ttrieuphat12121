@@ -200,12 +200,22 @@ local function saveNextServerSource(jobId, sourceTag)
 	if type(writefile) ~= "function" then return end
 	local jid = tostring(jobId or "")
 	if jid == "" then return end
+	local now = os.time()
 	local map = readSourceMap()
-	map[jid] = {
+	local clean = {}
+	local count = 0
+	for k, v in pairs(map) do
+		if type(k) == "string" and type(v) == "table" and (now - tonumber(v.at or 0)) <= 180 then
+			clean[k] = v
+			count = count + 1
+			if count >= 40 then break end
+		end
+	end
+	clean[jid] = {
 		source = (sourceTag == "API") and "API" or "HOP",
-		at = os.time(),
+		at = now,
 	}
-	pcall(writefile, LAST_SOURCE_FILE, HttpService:JSONEncode(map))
+	pcall(writefile, LAST_SOURCE_FILE, HttpService:JSONEncode(clean))
 end
 
 local uiState = {
@@ -1782,6 +1792,12 @@ local function reportCurrentServer()
 		return
 	end
 
+	local bossHpPct = 0
+	if boss then
+		local hum = boss:FindFirstChildOfClass("Humanoid")
+		bossHpPct = (hum and hum.MaxHealth > 0) and math.floor(math.clamp(hum.Health / hum.MaxHealth, 0, 1) * 100) or 100
+	end
+
 	local ok = apiRequest("POST", "/api/report", {
 		jobId = CURRENT_JOB_ID,
 		placeId = CURRENT_PLACE_ID,
@@ -1789,6 +1805,7 @@ local function reportCurrentServer()
 		poseSec = poseSec,
 		isHydra = isHydra,
 		bossAlive = boss ~= nil,
+		bossHpPct = bossHpPct,
 		hasChest = hasChest,
 		chestCount = #chests,
 		islandSpawned = island,
@@ -1824,7 +1841,7 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag, hasHandoffHo
 			reason = "claiming_handoff",
 		})
 		local waitCheckStart = os.clock()
-		while not isDestroyed and isRunning and (os.clock() - waitCheckStart) < 4 do
+		while not isDestroyed and isRunning and (os.clock() - waitCheckStart) < 6 do
 			local chkOk, chkRes = apiRequest("GET", string.format(
 				"/api/handoff-check?jobId=%s&account=%s",
 				HttpService:UrlEncode(jobId),
@@ -2370,6 +2387,21 @@ local function waitForChestHandoffAndLeave(releaseReason)
 		return
 	end
 	local hasIdleNow = (relOk and type(relRes) == "table" and relRes.shouldWaitHandoff == true)
+	-- Tải sẵn danh sách server thoát từ GetServerLists để vừa có Acc 2 xác nhận là TP đi ngay lập tức (0ms)
+	local preloadedExitList = fetchCandidateServers(false)
+	if CONFIG.BossMode == "HYDRA" then
+		local hydraHits = getHydraWindowCandidates(preloadedExitList)
+		if #hydraHits > 0 then
+			shuffleCandidates(hydraHits)
+			preloadedExitList = hydraHits
+		end
+	else
+		table.sort(preloadedExitList, function(a, b)
+			return (a.players or 999) < (b.players or 999)
+		end)
+	end
+
+	local handoffTriggeredNow = false
 	local waitStart = os.clock()
 	while not isDestroyed and isRunning and not isTeleporting do
 		local elapsed = os.clock() - waitStart
@@ -2385,27 +2417,16 @@ local function waitForChestHandoffAndLeave(releaseReason)
 		end
 		refreshUI()
 
-		local poseText, poseSec, isHydra = getPoseSeaInfo()
-		local island = isIslandSpawned()
-		local ok, res = apiRequest("POST", "/api/report", {
-			jobId = CURRENT_JOB_ID,
-			placeId = CURRENT_PLACE_ID,
-			poseText = poseText,
-			poseSec = poseSec,
-			isHydra = isHydra,
-			bossAlive = false,
-			hasChest = true,
-			chestCount = math.max(1, #getActiveChests()),
-			islandSpawned = island,
-			players = #Players:GetPlayers(),
-			maxPlayers = Players.MaxPlayers or 12,
-			reporter = ACCOUNT_NAME,
-			handoffWaiting = true,
-		})
+		local ok, res = apiRequest("GET", string.format(
+			"/api/handoff-ping?jobId=%s&account=%s",
+			HttpService:UrlEncode(CURRENT_JOB_ID),
+			HttpService:UrlEncode(ACCOUNT_NAME)
+		), nil)
 		if ok and type(res) == "table" then
 			if res.handoffTrigger then
+				handoffTriggeredNow = true
 				local targetAcc = tostring(res.handoffFor or "acc khác")
-				uiState.holdLine = string.format("🚀 Nhường slot cho %s -> Rời SV!", targetAcc)
+				uiState.holdLine = string.format("🚀 Nhường slot cho %s -> TP ngay!", targetAcc)
 				refreshUI()
 				break
 			elseif res.hasIdleAccount == true then
@@ -2415,6 +2436,11 @@ local function waitForChestHandoffAndLeave(releaseReason)
 		task.wait(0.5)
 	end
 	if not isDestroyed and isRunning and not isTeleporting then
+		if handoffTriggeredNow and #preloadedExitList > 0 then
+			if hopFromCandidates(preloadedExitList, "🚀 Nhường slot -> Rời SV ngay", "HOP") then
+				return
+			end
+		end
 		hopToLeastPopulatedServer()
 	end
 end
@@ -2449,6 +2475,7 @@ end
 
 local initialReportDone = false
 local serverEnteredAt = os.clock()
+local inGameEnteredAt = nil
 local API_LOAD_GRACE_SEC = 12 -- Khi vừa vào server [API], chờ tối đa 12s để map/boss/rương load xong
 
 -- Chờ nhân vật vào game, chỉ gửi API khi có boss sống, boss vừa chết, hoặc có rương
@@ -2571,10 +2598,14 @@ task.spawn(function()
 					zeroPoseSince = nil
 				end
 
-				-- Nếu vừa vào server từ [API], giữ tối thiểu 12s để map/boss/rương kịp load trước khi kết luận không có boss
+				-- Nếu vừa vào server từ [API], giữ tối thiểu 12s để map/boss/rương kịp load; nếu đã vào map & đọc được Pose > 0 sau 4.5s thì thoát sớm
 				if not shouldHoldSoon and not chestLootDone and uiState.serverSource == "API" then
+					if isPlayerInGame() and not inGameEnteredAt then
+						inGameEnteredAt = os.clock()
+					end
 					local sinceJoin = os.clock() - serverEnteredAt
-					if sinceJoin < API_LOAD_GRACE_SEC then
+					local earlyReadyOut = (inGameEnteredAt ~= nil) and ((os.clock() - inGameEnteredAt) >= 4.5) and (poseSec ~= nil and poseSec > 0)
+					if sinceJoin < API_LOAD_GRACE_SEC and not earlyReadyOut then
 						shouldHoldSoon = true
 						uiState.accRole = "ĐANG LOAD"
 						uiState.holdLine = string.format("⏳ Đang load server API (%ds)...", math.ceil(API_LOAD_GRACE_SEC - sinceJoin))
