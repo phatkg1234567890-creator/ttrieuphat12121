@@ -1603,6 +1603,13 @@ hopToggleBtn.MouseButton1Click:Connect(function()
 		uiState.holdLine = "Đã bật lại AUTO HOP + API!"
 	else
 		uiState.holdLine = "Đã tạm dừng AUTO HOP (UI vẫn cập nhật)."
+		task.spawn(function()
+			apiRequest("POST", "/api/release", {
+				jobId = CURRENT_JOB_ID,
+				account = ACCOUNT_NAME,
+				reason = "stopped",
+			})
+		end)
 	end
 	refreshUI()
 end)
@@ -1766,7 +1773,7 @@ local function reportCurrentServer()
 	refreshUI()
 end
 
-local function teleportToJob(placeId, jobId, reasonText, sourceTag)
+local function teleportToJob(placeId, jobId, reasonText, sourceTag, hasHandoffHolder)
 	if isTeleporting or not jobId or jobId == "" or jobId == CURRENT_JOB_ID then return end
 	isTeleporting = true
 	teleportStartedAt = os.clock()
@@ -1777,6 +1784,15 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag)
 
 	uiState.holdLine = reasonText or ("Đang vào SV #" .. string.sub(jobId, 1, 6))
 	refreshUI()
+
+	-- Xác nhận 2 bước: chỉ kích hoạt Acc 1 rời chỗ ngay lúc Acc 2 thực sự chuẩn bị Teleport
+	if hasHandoffHolder then
+		apiRequest("POST", "/api/release", {
+			jobId = jobId,
+			account = ACCOUNT_NAME,
+			reason = "claiming_handoff",
+		})
+	end
 
 	-- Báo API trừ bớt 1 người khi acc rời server hiện tại để tránh kẹt 12/12
 	if CURRENT_JOB_ID ~= "" then
@@ -1876,7 +1892,8 @@ local function tryNextQueuedApiServer()
 				tonumber(item.placeId or CURRENT_PLACE_ID),
 				jid,
 				formatApiReason(item),
-				"API"
+				"API",
+				item.hasHandoffHolder == true
 			)
 			return true
 		end
@@ -1895,11 +1912,16 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
 		failedApiJobs[failedJob] = os.clock() + 25
 		local reason = (teleportResult == Enum.TeleportResult.GameFull) and "full" or "teleport_fail"
 		task.spawn(function()
-			apiRequest("POST", "/api/release", {
+			local ok, res = apiRequest("POST", "/api/release", {
 				jobId = failedJob,
 				account = ACCOUNT_NAME,
 				reason = reason,
 			})
+			if reason == "full" and ok and type(res) == "table" and res.hasHandoffHolder then
+				failedApiJobs[failedJob] = os.clock() + 1.5
+				uiState.holdLine = "🤝 Đợi acc giữ chỗ rời SV rồi vào lại..."
+				refreshUI()
+			end
 		end)
 	end
 	-- Nghỉ 0.8s trước khi thử server tiếp theo để tránh Roblox chặn spam Teleport
@@ -2192,9 +2214,23 @@ local function hopRandomToScanPose()
 	hopFromCandidates(candidates, "Không có boss -> Đổi SV", "HOP")
 end
 
+local function isPlayerInGame()
+	if not LocalPlayer:FindFirstChild("DataLoaded") then
+		return false
+	end
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp or hrp.Anchored then
+		return false
+	end
+	return true
+end
+
 local function tryAssignFromApi(overrideMode)
+	local inGameFlag = isPlayerInGame() and 1 or 0
+	local runningFlag = isRunning and 1 or 0
 	local query = string.format(
-		"/api/assign?account=%s&mode=%s&leadSec=%d&hydraLeadSec=%d&minServers=%d&resumeScanBelow=%d&hydraMinServers=%d&hydraResumeBelow=%d&currentJobId=%s",
+		"/api/assign?account=%s&mode=%s&leadSec=%d&hydraLeadSec=%d&minServers=%d&resumeScanBelow=%d&hydraMinServers=%d&hydraResumeBelow=%d&currentJobId=%s&inGame=%d&isRunning=%d",
 		HttpService:UrlEncode(ACCOUNT_NAME),
 		HttpService:UrlEncode(overrideMode or CONFIG.BossMode),
 		CONFIG.LeadSeconds,
@@ -2203,7 +2239,9 @@ local function tryAssignFromApi(overrideMode)
 		CONFIG.ResumeScanBelowServers,
 		CONFIG.HydraMinServersForApi,
 		CONFIG.HydraResumeScanBelow,
-		HttpService:UrlEncode(CURRENT_JOB_ID)
+		HttpService:UrlEncode(CURRENT_JOB_ID),
+		inGameFlag,
+		runningFlag
 	)
 	return apiRequest("GET", query, nil)
 end
@@ -2347,18 +2385,6 @@ end
 local initialReportDone = false
 local serverEnteredAt = os.clock()
 local API_LOAD_GRACE_SEC = 12 -- Khi vừa vào server [API], chờ tối đa 12s để map/boss/rương load xong
-
-local function isPlayerInGame()
-	if not LocalPlayer:FindFirstChild("DataLoaded") then
-		return false
-	end
-	local char = LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hrp or hrp.Anchored then
-		return false
-	end
-	return true
-end
 
 -- Chờ nhân vật vào game, chỉ gửi API khi có boss sống, boss vừa chết, hoặc có rương
 task.spawn(function()
