@@ -213,6 +213,9 @@ local uiState = {
 	poseText = "--:--",
 	spawnTimeText = "--:--:--",
 	apiTotalServers = 0,
+	idleCount = 0,
+	handoffCount = 0,
+	accRole = "ĐANG LOAD",
 	serverSource = loadCurrentServerSource(),
 	hpLine = "HP HD/SK: CHỜ BOSS • Ra ~--:--:--",
 	holdLine = "⏳ Đang chờ bật Auto Hop...",
@@ -290,8 +293,16 @@ local function apiRequest(method, path, bodyTable)
 		apiConnected = false
 		return nil, "JSONDecode fail"
 	end
-	if type(decoded) == "table" and type(decoded.totalServers) == "number" then
-		uiState.apiTotalServers = decoded.totalServers
+	if type(decoded) == "table" then
+		if type(decoded.totalServers) == "number" then
+			uiState.apiTotalServers = decoded.totalServers
+		end
+		if type(decoded.idleCount) == "number" then
+			uiState.idleCount = decoded.idleCount
+		end
+		if type(decoded.handoffCount) == "number" then
+			uiState.handoffCount = decoded.handoffCount
+		end
 	end
 	apiConnected = true
 	return decoded, nil
@@ -1541,6 +1552,22 @@ local function refreshUI()
 
 	statusLbl.Text = uiState.holdLine
 	subLeft.Text = "ITEMS • ĐẢO: " .. uiState.islandText
+	local role = tostring(uiState.accRole or (isRunning and "RẢNH" or "TẠM DỪNG"))
+	if not isRunning then role = "TẠM DỪNG" end
+	accLbl.Text = string.format("%s • [%s]", ACCOUNT_NAME, role)
+	if role == "RẢNH" then
+		accLbl.TextColor3 = Color3.fromRGB(74, 222, 128)
+	elseif role == "CHỜ NHƯỜNG" then
+		accLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
+	elseif role == "ĐÁNH BOSS" or role == "NHẶT RƯƠNG" then
+		accLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
+	elseif role == "CHỜ BOSS" then
+		accLbl.TextColor3 = Color3.fromRGB(251, 146, 60)
+	elseif role == "TẠM DỪNG" then
+		accLbl.TextColor3 = Color3.fromRGB(248, 113, 113)
+	else
+		accLbl.TextColor3 = Color3.fromRGB(214, 211, 209)
+	end
 
 	for statKey, lbl in pairs(countLabels) do
 		lbl.Text = "x" .. tostring(itemStats[statKey] or 0)
@@ -1560,7 +1587,7 @@ local function refreshUI()
 
 	if isRunning then
 		hopLed.BackgroundColor3 = Color3.fromRGB(52, 211, 153)
-		hopCtrlLbl.Text = "AUTO HOP • Đang bật (nhấn để dừng)"
+		hopCtrlLbl.Text = string.format("AUTO HOP • Rảnh:%d | Chờ nhường:%d", tonumber(uiState.idleCount) or 0, tonumber(uiState.handoffCount) or 0)
 		hopCtrlLbl.TextColor3 = Color3.fromRGB(229, 231, 235)
 		hopToggleBtn.BackgroundColor3 = Color3.fromRGB(16, 78, 56)
 		hopToggleBtn.Text = "● ĐANG BẬT"
@@ -1787,11 +1814,17 @@ local function teleportToJob(placeId, jobId, reasonText, sourceTag, hasHandoffHo
 
 	-- Xác nhận 2 bước: chỉ kích hoạt Acc 1 rời chỗ ngay lúc Acc 2 thực sự chuẩn bị Teleport
 	if hasHandoffHolder then
+		uiState.accRole = "ĐANG TP"
+		uiState.holdLine = "🤝 Đang gọi acc giữ chỗ rời SV..."
+		refreshUI()
 		apiRequest("POST", "/api/release", {
 			jobId = jobId,
 			account = ACCOUNT_NAME,
 			reason = "claiming_handoff",
 		})
+		task.wait(1.8)
+	else
+		uiState.accRole = "ĐANG TP"
 	end
 
 	-- Báo API trừ bớt 1 người khi acc rời server hiện tại để tránh kẹt 12/12
@@ -1918,7 +1951,9 @@ TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, erro
 				reason = reason,
 			})
 			if reason == "full" and ok and type(res) == "table" and res.hasHandoffHolder then
+				pcall(function() game:GetService("GuiService"):ClearError() end)
 				failedApiJobs[failedJob] = os.clock() + 1.5
+				uiState.accRole = "RẢNH"
 				uiState.holdLine = "🤝 Đợi acc giữ chỗ rời SV rồi vào lại..."
 				refreshUI()
 			end
@@ -2322,6 +2357,7 @@ local function waitForChestHandoffAndLeave(releaseReason)
 			break
 		end
 		local remain = math.max(1, math.ceil(CONFIG.HandoffWaitSeconds - elapsed))
+		uiState.accRole = "CHỜ NHƯỜNG"
 		uiState.holdLine = string.format("🤝 Có acc rảnh -> Chờ nhường slot (%ds)...", remain)
 		refreshUI()
 
@@ -2363,6 +2399,7 @@ end
 
 -- ===================== VÒNG LẶP CHÍNH =====================
 local function findNextServerAndHop(statusMsg)
+	uiState.accRole = "RẢNH"
 	uiState.holdLine = statusMsg or "🔎 Đang kiểm tra API..."
 	refreshUI()
 
@@ -2432,6 +2469,7 @@ task.spawn(function()
 				bossDiedAt = nil
 				firstChestLootedAt = nil
 				chestLootDone = false
+				uiState.accRole = "ĐÁNH BOSS"
 				uiState.holdLine = "⚔️ Boss đang sống -> Giữ server!"
 				refreshUI()
 			elseif #chests > 0 and CONFIG.AutoCollectChest and not chestLootDone and ((uiState.serverSource == "API") or seenBossAlive) then
@@ -2446,6 +2484,7 @@ task.spawn(function()
 					bossDiedAt = nil
 					waitForChestHandoffAndLeave("chest_looted")
 				else
+					uiState.accRole = "NHẶT RƯƠNG"
 					uiState.holdLine = string.format("🎁 Phát hiện %d rương -> Đang nhặt (%ds)", #chests, math.ceil(CONFIG.PostBossLootDelay - elapsed))
 					refreshUI()
 				end
@@ -2465,6 +2504,7 @@ task.spawn(function()
 					end
 					local elapsed = os.clock() - refTime
 					if elapsed < CONFIG.PostBossLootDelay then
+						uiState.accRole = "NHẶT RƯƠNG"
 						uiState.holdLine = string.format("⏳ Chờ nhặt rương: %ds", math.ceil(CONFIG.PostBossLootDelay - elapsed))
 						refreshUI()
 					else
@@ -2481,6 +2521,7 @@ task.spawn(function()
 					if poseSec > 0 then
 						zeroPoseSince = nil
 						shouldHoldSoon = true
+						uiState.accRole = "CHỜ BOSS"
 						uiState.holdLine = string.format("⏳ Giữ %s: %ds (ngừng hop)", isHydra and "HD" or "SK", poseSec)
 						refreshUI()
 					else
@@ -2489,6 +2530,7 @@ task.spawn(function()
 						local waitCap = islandUp and math.max(ZERO_POSE_GRACE_SEC, 25) or ZERO_POSE_GRACE_SEC
 						if (os.clock() - zeroPoseSince) < waitCap then
 							shouldHoldSoon = true
+							uiState.accRole = "CHỜ BOSS"
 							if islandUp then
 								uiState.holdLine = string.format("🏝️ Đảo đã nổi -> Đợi boss ra (%ds)...", math.ceil(waitCap - (os.clock() - zeroPoseSince)))
 							else
@@ -2506,6 +2548,7 @@ task.spawn(function()
 					local sinceJoin = os.clock() - serverEnteredAt
 					if sinceJoin < API_LOAD_GRACE_SEC then
 						shouldHoldSoon = true
+						uiState.accRole = "ĐANG LOAD"
 						uiState.holdLine = string.format("⏳ Đang load server API (%ds)...", math.ceil(API_LOAD_GRACE_SEC - sinceJoin))
 						refreshUI()
 					end
