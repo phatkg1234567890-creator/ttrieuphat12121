@@ -41,6 +41,8 @@ local CONFIG = {
 	AutoCollectChest = true,
 	SkillEnabled = { Z = true, X = true, C = true, V = false, E = true },
 	PostBossLootDelay = 11,               -- Quét/nhặt rương 15s rồi tự hop server tiếp theo
+	HandoffWaitSeconds = 45,              -- Chờ tối đa 45s sau khi nhặt rương để nhường slot ngay khi có acc khác sẵn sàng vào
+	WebhookUrl = "https://discord.com/api/webhooks/1588569175893213226/f5kKIQocMihL7vBOcLHHGkV-MEo8vjj9T44wkX75XA48LvsyPzGg2dW6c5S0TpVNmG0R",                      -- Dán link Discord Webhook để báo khi nhặt được SK Fin hoặc Hydra Tail
 	ToggleKey = Enum.KeyCode.RightShift,
 }
 
@@ -219,6 +221,37 @@ local uiState = {
 
 -- ===================== HTTP WRAPPER =====================
 local httpRequest = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+
+local function sendDropWebhook(itemName, gained, totalCount)
+	local webhookUrl = tostring(CONFIG.WebhookUrl or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if webhookUrl == "" or not httpRequest then return end
+	task.spawn(function()
+		local isTail = string.find(string.lower(itemName), "tail", 1, true) ~= nil
+		local shortJob = CURRENT_JOB_ID ~= "" and string.sub(CURRENT_JOB_ID, 1, 8) or "------"
+		local payload = {
+			username = "Pixel Hub • Drop Notifier",
+			embeds = {
+				{
+					title = "🎁 Nhặt được vật phẩm hiếm!",
+					color = isTail and 3461785 or 16436245,
+					fields = {
+						{ name = "👤 Tài khoản", value = tostring(ACCOUNT_NAME), inline = true },
+						{ name = "📦 Vật phẩm", value = tostring(itemName), inline = true },
+						{ name = "✨ Số lượng", value = string.format("+%d (Tổng: x%d)", tonumber(gained) or 1, tonumber(totalCount) or 0), inline = true },
+						{ name = "🌐 Server", value = string.format("`%s`", CURRENT_JOB_ID ~= "" and CURRENT_JOB_ID or shortJob), inline = false },
+					},
+					footer = { text = "PoseIsland API • " .. os.date("%H:%M:%S %d/%m/%Y") },
+				},
+			},
+		}
+		pcall(httpRequest, {
+			Url = webhookUrl,
+			Method = "POST",
+			Headers = { ["Content-Type"] = "application/json" },
+			Body = HttpService:JSONEncode(payload),
+		})
+	end)
+end
 
 local function apiRequest(method, path, bodyTable)
 	if not httpRequest then
@@ -527,11 +560,17 @@ local function doesModeMatch(isHydra)
 end
 
 -- ===================== UI PIXEL HUB =====================
+local ScreenGui, refreshUI, setBossMode = (function()
+local PlayerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+local uiParent = (type(gethui) == "function" and gethui()) or CoreGui or PlayerGui
+
 pcall(function()
-	for _, parent in ipairs({ CoreGui, PlayerGui }) do
-		for _, oldName in ipairs({ "PixelHubPoseHopUI", "TestHubUnifiedHud" }) do
-			local old = parent:FindFirstChild(oldName)
-			if old then old:Destroy() end
+	for _, parent in ipairs({ uiParent, CoreGui, PlayerGui }) do
+		if parent then
+			for _, oldName in ipairs({ "PixelHubPoseHopUI", "TestHubUnifiedHud" }) do
+				local old = parent:FindFirstChild(oldName)
+				if old then old:Destroy() end
+			end
 		end
 	end
 end)
@@ -542,14 +581,14 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = false
 ScreenGui.DisplayOrder = 140
 ScreenGui.Enabled = true
-if gethui then
+if type(gethui) == "function" then
 	ScreenGui.Parent = gethui()
 elseif syn and syn.protect_gui then
 	syn.protect_gui(ScreenGui)
 	ScreenGui.Parent = CoreGui
 else
 	local okCore = pcall(function() ScreenGui.Parent = CoreGui end)
-	if not okCore then
+	if not okCore and PlayerGui then
 		ScreenGui.Parent = PlayerGui
 	end
 end
@@ -1543,6 +1582,7 @@ end
 local function setBossMode(mode)
 	if mode ~= "HYDRA" and mode ~= "SEAKING" and mode ~= "BOTH" then return end
 	CONFIG.BossMode = mode
+	saveBossMode(mode)
 	if mode == "HYDRA" then
 		uiState.holdLine = "Đã chuyển Mode: CHỈ HYDRA (giới hạn 10/12)"
 	elseif mode == "SEAKING" then
@@ -1576,7 +1616,12 @@ end)
 
 refreshUI()
 
+return ScreenGui, refreshUI, setBossMode
+end)()
+
 -- ===================== THEO DÕI VẬT PHẨM & HUD REAL-TIME =====================
+local materialsInitialized = false
+
 local function syncMaterialCountsFromTbl(tbl)
 	if type(tbl) ~= "table" then return end
 	local fin, tail, wraith, blood = nil, nil, nil, nil
@@ -1593,8 +1638,18 @@ local function syncMaterialCountsFromTbl(tbl)
 			blood = num
 		end
 	end
-	if fin ~= nil then itemStats.skFin = fin end
-	if tail ~= nil then itemStats.hydraTail = tail end
+	if fin ~= nil then
+		if materialsInitialized and fin > (itemStats.skFin or 0) then
+			sendDropWebhook("Sea King's Fin", fin - (itemStats.skFin or 0), fin)
+		end
+		itemStats.skFin = fin
+	end
+	if tail ~= nil then
+		if materialsInitialized and tail > (itemStats.hydraTail or 0) then
+			sendDropWebhook("Hydra's Tail", tail - (itemStats.hydraTail or 0), tail)
+		end
+		itemStats.hydraTail = tail
+	end
 	if wraith ~= nil then itemStats.seaWraith = wraith end
 	if blood ~= nil then itemStats.skBlood = blood end
 end
@@ -1626,6 +1681,7 @@ task.spawn(function()
 	local ps = LocalPlayer:WaitForChild("PlayerStats", 15)
 	local matVal = ps and ps:WaitForChild("Material", 10)
 	syncMaterialsOnce()
+	materialsInitialized = true
 	refreshUI()
 	if matVal and matVal:IsA("StringValue") then
 		matVal.Changed:Connect(function()
@@ -2210,6 +2266,63 @@ local function hopToLeastPopulatedServer()
 	teleportToAssignedServer(apiRes)
 end
 
+-- ===================== CHỜ NHƯỜNG SLOT RƯƠNG (45s) =====================
+local function waitForChestHandoffAndLeave(releaseReason)
+	local relOk, relRes = apiRequest("POST", "/api/release", {
+		jobId = CURRENT_JOB_ID,
+		account = ACCOUNT_NAME,
+		reason = releaseReason or "chest_looted",
+	})
+	if (CONFIG.HandoffWaitSeconds or 0) <= 0 or not (relOk and type(relRes) == "table" and relRes.shouldWaitHandoff == true) then
+		hopToLeastPopulatedServer()
+		return
+	end
+	local waitStart = os.clock()
+	while not isDestroyed and isRunning and not isTeleporting do
+		local elapsed = os.clock() - waitStart
+		if elapsed >= CONFIG.HandoffWaitSeconds then
+			break
+		end
+		local remain = math.max(1, math.ceil(CONFIG.HandoffWaitSeconds - elapsed))
+		uiState.holdLine = string.format("🤝 Có acc rảnh -> Chờ nhường slot (%ds)...", remain)
+		refreshUI()
+
+		local poseText, poseSec, isHydra = getPoseSeaInfo()
+		local island = isIslandSpawned()
+		local ok, res = apiRequest("POST", "/api/report", {
+			jobId = CURRENT_JOB_ID,
+			placeId = CURRENT_PLACE_ID,
+			poseText = poseText,
+			poseSec = poseSec,
+			isHydra = isHydra,
+			bossAlive = false,
+			hasChest = true,
+			chestCount = math.max(1, #getActiveChests()),
+			islandSpawned = island,
+			players = #Players:GetPlayers(),
+			maxPlayers = Players.MaxPlayers or 12,
+			reporter = ACCOUNT_NAME,
+			handoffWaiting = true,
+		})
+		if ok and type(res) == "table" then
+			if res.handoffTrigger then
+				local targetAcc = tostring(res.handoffFor or "acc khác")
+				uiState.holdLine = string.format("🚀 Nhường slot cho %s -> Rời SV!", targetAcc)
+				refreshUI()
+				break
+			elseif res.hasIdleAccount == false then
+				uiState.holdLine = "🔎 Không còn acc rảnh -> Rời SV!"
+				refreshUI()
+				break
+			end
+		end
+		task.wait(1)
+	end
+	if not isDestroyed and isRunning and not isTeleporting then
+		hopToLeastPopulatedServer()
+	end
+end
+
 -- ===================== VÒNG LẶP CHÍNH =====================
 local function findNextServerAndHop(statusMsg)
 	uiState.holdLine = statusMsg or "🔎 Đang kiểm tra API..."
@@ -2305,12 +2418,7 @@ task.spawn(function()
 					chestLootDone = true
 					seenBossAlive = false
 					bossDiedAt = nil
-					apiRequest("POST", "/api/release", {
-						jobId = CURRENT_JOB_ID,
-						account = ACCOUNT_NAME,
-						reason = "chest_looted",
-					})
-					hopToLeastPopulatedServer()
+					waitForChestHandoffAndLeave("chest_looted")
 				else
 					uiState.holdLine = string.format("🎁 Phát hiện %d rương -> Đang nhặt (%ds)", #chests, math.ceil(CONFIG.PostBossLootDelay - elapsed))
 					refreshUI()
@@ -2322,12 +2430,7 @@ task.spawn(function()
 					chestLootDone = true
 					seenBossAlive = false
 					bossDiedAt = nil
-					apiRequest("POST", "/api/release", {
-						jobId = CURRENT_JOB_ID,
-						account = ACCOUNT_NAME,
-						reason = "chest_looted",
-					})
-					hopToLeastPopulatedServer()
+					waitForChestHandoffAndLeave("chest_looted")
 				else
 					local refTime = firstChestLootedAt or bossDiedAt
 					if not refTime then
@@ -2340,14 +2443,9 @@ task.spawn(function()
 						refreshUI()
 					else
 						chestLootDone = true
-						apiRequest("POST", "/api/release", {
-							jobId = CURRENT_JOB_ID,
-							account = ACCOUNT_NAME,
-							reason = "boss_dead",
-						})
 						seenBossAlive = false
 						bossDiedAt = nil
-						hopToLeastPopulatedServer()
+						waitForChestHandoffAndLeave("boss_dead")
 					end
 				end
 			else
